@@ -197,7 +197,6 @@ final class TestRun:@unchecked Sendable {
                 run=connector.driver;title="Connecting";info="Keep the device still."
                 try await connector.open(pairing)
                 let connection=connector.driver
-
                 try Task.checkCancellation()
                 repairSuggested=false
                 mark("paired-service-ready")

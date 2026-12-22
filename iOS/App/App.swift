@@ -5,6 +5,11 @@ import SwiftUI
     static var name: String { isPad ? "iPad" : "iPhone" }
     static var icon: String { isPad ? "ipad" : "iphone" }
 
+    // Keep diagnostic codes and catalogue titles stable for reports and the guide.
+    static func wording(_ text: String) -> String {
+        isPad ? text.replacingOccurrences(of: "iPhone", with: "iPad") : text
+    }
+
     static func fullScreen(_ window: UIWindow) -> Bool {
         guard isPad else { return true }
         guard let scene = window.windowScene, scene.screen == UIScreen.main else { return false }

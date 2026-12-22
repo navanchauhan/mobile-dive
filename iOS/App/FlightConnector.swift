@@ -57,7 +57,7 @@ import Foundation
             attempt=try await again(pairing,after:850)
             if attempt.opening.wrongDoor {attempt=try await again(pairing,after:1000)}
         } else if attempt.opening.wrongDoor {
-            host.say("Looking for iPhone controls…")
+            host.say("Looking for device controls…")
             attempt=try await again(pairing,after:850)
         }
         if attempt.opening.wrongDoor {
@@ -67,7 +67,7 @@ import Foundation
         for delay in [1200,3000] where attempt.opening.stalled {
             // The phone was recognized, then went quiet. A new route clears a
             // stuck tunnel listener without touching the saved pairing.
-            host.say("Reconnecting to iPhone controls…")
+            host.say("Reconnecting to device controls…")
             try await renew(attempt.port,after:delay)
             attempt=try await knock(attempt.port,pairing)
         }

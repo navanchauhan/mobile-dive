@@ -55,7 +55,7 @@ import Foundation
                 manager=NETunnelProviderManager()
                 let config=NETunnelProviderProtocol()
                 config.providerBundleIdentifier=Self.providerID
-                config.serverAddress="This iPhone"
+                config.serverAddress="This device"
                 config.disconnectOnSleep=true
                 manager.protocolConfiguration=config
                 manager.localizedDescription="Mobile Dive Local"

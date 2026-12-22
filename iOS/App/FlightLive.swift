@@ -105,7 +105,7 @@ import AVFAudio
     }
     /// The phone locked. iOS closes its controls and the screen with it.
     func locked(){
-        finish(phase == .live ? .session("Your iPhone locked, so the call ended. Start again when you’re ready."):nil,code:"locked")
+        finish(phase == .live ? .session("Your device locked, so the call ended. Start again when you’re ready."):nil,code:"locked")
     }
 
     // MARK: Answering Skydive
@@ -341,7 +341,7 @@ import AVFAudio
         status="iOS can’t open controls on cellular alone. Turn on Airplane Mode in Control Center, then close Control Center. You’ll turn it off again in a moment."
         try await waitPath(id,path:path,online:false)
         restoreData=path.kind != .wifi
-        status="Checking iPhone controls…"
+        status="Checking device controls…"
         path.mark("retry-after-change")
     }
 

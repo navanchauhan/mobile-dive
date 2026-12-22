@@ -265,7 +265,7 @@ struct LiveView: View {
         if model.signingIn { return "Finish signing in" }
         switch model.phase {
         case .idle:
-            if interrupted, let fault = model.fault { return fault.title }
+            if interrupted, let fault = model.fault { return FlightDevice.wording(fault.title) }
             if !setup.paired { return setup.title.isEmpty ? "Your \(FlightDevice.name), by voice" : setup.title }
             if model.checked { return "Controls verified" }
             if shouldCheck { return "Check \(FlightDevice.name) controls" }
@@ -282,7 +282,7 @@ struct LiveView: View {
     private var detail: String {
         if setup.pairing || setup.busy { return setup.info }
         if model.signingIn { return "Return here after approving in Safari." }
-        if interrupted { return model.fault?.message ?? "" }
+        if interrupted { return FlightDevice.wording(model.fault?.message ?? "") }
         if !model.status.isEmpty && model.phase != .idle { return model.status }
         switch model.phase {
         case .idle:

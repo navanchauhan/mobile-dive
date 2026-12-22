@@ -35,7 +35,7 @@ import UIKit
         self.completion = completion
         NotificationCenter.default.addObserver(self, selector: #selector(locked),
             name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
-        background = app.beginBackgroundTask(withName: "Pair this iPhone") { [weak self] in
+        background = app.beginBackgroundTask(withName: "Pair this device") { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 // Once iOS runs the continued task it keeps the app awake.

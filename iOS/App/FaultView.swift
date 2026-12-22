@@ -7,7 +7,7 @@ struct FaultSteps: View {
     var body: some View {
         if !fault.steps.isEmpty {
             VStack(alignment: .leading, spacing: 13) {
-                ForEach(Array(fault.steps.enumerated()), id: \.offset) { index, step in
+                ForEach(Array(fault.steps.map { FlightDevice.wording($0) }.enumerated()), id: \.offset) { index, step in
                     HStack(alignment: .firstTextBaseline, spacing: 11) {
                         Text("\(index + 1)")
                             .font(.footnote.weight(.bold).monospacedDigit())
@@ -59,8 +59,8 @@ struct FaultSheet: View {
     var body: some View {
         FlightPage(title: "\(fault.label)", id: "flight.fault.done", close: { dismiss() }) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(fault.title).font(.title2.weight(.bold)).tracking(-0.6).accessibilityAddTraits(.isHeader)
-                Text(fault.message).font(.body).foregroundStyle(FlightPalette.detail).lineSpacing(2)
+                Text(FlightDevice.wording(fault.title)).font(.title2.weight(.bold)).tracking(-0.6).accessibilityAddTraits(.isHeader)
+                Text(FlightDevice.wording(fault.message)).font(.body).foregroundStyle(FlightPalette.detail).lineSpacing(2)
             }
             .padding(.horizontal, 6)
             FlightSection {

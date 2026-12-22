@@ -27,7 +27,7 @@ struct FlightGuide: View {
     private var step: Int { !device.paired || device.pairing || repair ? 1 : (verified ? 3 : 2) }
     private var title: String {
         if device.pairing || device.busy { return device.title }
-        if let fault { return fault.title }
+        if let fault { return FlightDevice.wording(fault.title) }
         if repair && !busy { return "Pair this \(FlightDevice.name) again" }
         if model.signingIn { return "Finish signing in" }
         if let t = model.supportStep.title { return t }
@@ -39,7 +39,7 @@ struct FlightGuide: View {
     }
     private var subtitle: String {
         if device.pairing || device.busy { return device.info }
-        if let fault { return fault.message }
+        if let fault { return FlightDevice.wording(fault.message) }
         if repair && !busy {
             return
                 "iOS didn’t accept the saved pairing. Pair again on Wi-Fi. Your ChatGPT sign-in stays in place."

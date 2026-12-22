@@ -48,7 +48,7 @@ struct SessionVault {
     func clear() throws {
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw GlideError.account("Couldn’t remove the saved sign-in. Unlock your iPhone and try again.")
+            throw GlideError.account("Couldn’t remove the saved sign-in. Unlock your device and try again.")
         }
     }
 }
