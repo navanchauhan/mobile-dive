@@ -52,7 +52,7 @@ options:
 settings:
   base:
     SUPPORTED_PLATFORMS: iphonesimulator
-    TARGETED_DEVICE_FAMILY: '1'
+    TARGETED_DEVICE_FAMILY: '1,2'
     GENERATE_INFOPLIST_FILE: YES
     SWIFT_VERSION: '5.0'
     SWIFT_STRICT_CONCURRENCY: minimal
@@ -65,6 +65,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.divelab.uitest.flight
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_UIRequiresFullScreen: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
   Checks:
@@ -105,7 +108,7 @@ for runtime,devices in json.load(sys.stdin)["devices"].items():
 sys.exit("FLIGHT_SIM_ID must identify a booted iOS 27 iPhone simulator")' "$sim"
     echo "Reusing supplied simulator $sim"
 else
-    sim=$(xcrun simctl create 'Flight isolated touch check' "${FLIGHT_SIM_DEVICE:-com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro}" com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+    sim=$(xcrun simctl create 'Flight isolated touch check' "${FLIGHT_SIM_DEVICE:-com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro}" "${FLIGHT_SIM_RUNTIME:-com.apple.CoreSimulator.SimRuntime.iOS-27-2}")
     cleanupFlightSim(){
         xcrun simctl shutdown "$sim" >/dev/null 2>&1 || true
         xcrun simctl delete "$sim" || true

@@ -343,7 +343,7 @@ final class Sink {
 final class TestDriver {
     enum Outcome {case changed,uncertain,sent}
     var reads=0,attempts=0,result=Outcome.sent,times=[Double]()
-    func issue(_ c:Gesture,app:String?,before:Double)async->Outcome {
+    func issue(_ c:Gesture,app:String?,before:Double,display:Int?)async->Outcome {
         attempts+=1;times.append(ProcessInfo.processInfo.systemUptime);return result
     }
     func resolve(_ name:String)async->String?{nil}
@@ -363,6 +363,7 @@ final class TestSession {
     var latestFrame:CGImage? {frame}
     var service:TestSession? {self}
     var session:TestSession? {self}
+    let pose:Int?=nil
     var capture:TestSession? {self}
     var driver:TestDriver?=TestDriver()
     var channel:Sink?=Sink()

@@ -266,9 +266,9 @@ struct LiveView: View {
         switch model.phase {
         case .idle:
             if interrupted, let fault = model.fault { return fault.title }
-            if !setup.paired { return setup.title.isEmpty ? "Your iPhone, by voice" : setup.title }
+            if !setup.paired { return setup.title.isEmpty ? "Your \(FlightDevice.name), by voice" : setup.title }
             if model.checked { return "Controls verified" }
-            if shouldCheck { return "Check iPhone controls" }
+            if shouldCheck { return "Check \(FlightDevice.name) controls" }
             if !model.signedIn { return "Connect your account" }
             if micDenied { return "Microphone is off" }
             return "Ready when you are"
@@ -288,12 +288,12 @@ struct LiveView: View {
         case .idle:
             if !setup.paired {
                 return setup.info.isEmpty
-                    ? "Join trusted Wi-Fi. Pair this iPhone to let Skydive tap, swipe and type." : setup.info
+                    ? "Join trusted Wi-Fi. Pair this \(FlightDevice.name) to let Skydive tap, swipe and type." : setup.info
             }
             if shouldCheck { return "Check that iOS can open apps and handle taps before you sign in." }
-            if !model.signedIn { return "This iPhone is ready. Connect your account to use Skydive." }
+            if !model.signedIn { return "This \(FlightDevice.name) is ready. Connect your account to use Skydive." }
             if micDenied { return "Allow microphone access for Mobile Dive in Settings." }
-            if model.checked { return "Your iPhone is ready. The local VPN is off." }
+            if model.checked { return "Your \(FlightDevice.name) is ready. The local VPN is off." }
             return "Say what you need when the Home Screen appears."
         case .sharing: return "Turn on Microphone, choose Share Entire Screen, then close the panel."
         case .live: return "Use any app while I work. Come back here to reply or stop."
@@ -410,7 +410,7 @@ struct LiveView: View {
         } else if interrupted, let fault = model.fault, fault.fix == .pair {
             primary("Pair again", icon: "link", id: "repair", perform: setup.pair)
         } else if !setup.paired {
-            primary("Pair this iPhone", icon: "iphone", id: "pair", perform: setup.pair)
+            primary("Pair this \(FlightDevice.name)", icon: FlightDevice.icon, id: "pair", perform: setup.pair)
         } else if shouldCheck {
             primary("Check connection", icon: "checkmark.circle", id: "verify", perform: model.checkConnection)
         } else if !model.signedIn {

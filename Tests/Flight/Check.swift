@@ -1,6 +1,26 @@
 import XCTest
 
 @MainActor final class UI: XCTestCase {
+    private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+
+    func testIPadFullScreen() throws {
+        try XCTSkipUnless(device == "iPad")
+        let app = open()
+        defer { XCUIDevice.shared.orientation = .portrait; app.terminate() }
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight] {
+            XCUIDevice.shared.orientation = orientation
+            let landscape = orientation != .portrait
+            let rotated = NSPredicate { _, _ in
+                (app.frame.width > app.frame.height) == landscape
+            }
+            expectation(for: rotated, evaluatedWith: app)
+            waitForExpectations(timeout: 6)
+            visible(app, "Your iPad, by voice")
+            XCTAssertEqual(button(app, "flight.pair").label, "Pair this iPad")
+            button(app, "flight.settings")
+            capture(app, landscape ? "ipad-landscape" : "ipad-portrait")
+        }
+    }
     func open(_ args: String...) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -63,7 +83,7 @@ import XCTest
         let app=open("--test-paired","--test-signed-in","--test-repair","--test-missing")
         defer {app.terminate()}
         // The check runs by itself when setup isn't finished.
-        visible(app,"Pair this iPhone again")
+        visible(app,"Pair this \(device) again")
         button(app,"flight.repair")
         capture(app,"reconnect")
         button(app,"flight.repair").tap()
@@ -101,7 +121,7 @@ import XCTest
     func testGuestPairingAndAccountEntry() {
         let app = open()
         defer { app.terminate() }
-        visible(app,"Your iPhone, by voice")
+        visible(app,"Your \(device), by voice")
         XCTAssertFalse(app.buttons["flight.start"].exists)
         button(app,"flight.pair")
         capture(app,"guest")

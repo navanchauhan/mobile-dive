@@ -24,11 +24,11 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     private var peak: Float = 0
     private var changed: (@Sendable () -> Void)?
     private var shown: ScreenPose?
-    /// Sizes and turns of the newest frame on a phone that folds.
+    /// Sizes and turns only.
     private var detail: String?
     var note: String? { lock.withLock { detail } }
 
-    /// How iOS described a frame's shape. Only a phone with two screens needs it.
+    /// How iOS described a frame's shape.
     private struct Shape {
         var marked = 0
         var content = [CGRect]()
@@ -51,9 +51,9 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         super.init()
     }
     var pose: ScreenPose? { lock.withLock { shown } }
-    /// The phone was folded, opened or turned. Read the newest frame again.
+    /// Invalidate the previous frame before exposing the new touch mapping.
     func follow(_ pose: ScreenPose) {
-        lock.withLock { shown = pose }
+        lock.withLock { shown = pose; current = nil; videoAt = 0 }
         videoQueue.async { [self] in
             guard let (pixels, shape) = newest else { return }
             pending = (pixels, now, shape)
@@ -133,17 +133,12 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         }
         guard sample.dataReadiness == .ready, let pixels = sample.imageBuffer else { return }
         let orientation = (info?[.videoOrientation] as? NSNumber)?.uint32Value
-        var shape = Shape()
-        if pose?.folds == true {
-            shape = Self.shape(info, orientation: orientation)
-            newest = (pixels, shape)
-        } else {
-            guard CVPixelBufferGetHeight(pixels) > CVPixelBufferGetWidth(pixels),
-                  orientation == nil || orientation == CGImagePropertyOrientation.up.rawValue else {
-                finish("Turn your iPhone upright, then start again.")
-                return
-            }
+        if let orientation, ![1, 3, 6, 8].contains(orientation) {
+            finish("Unsupported screen orientation. Stop sharing and try again.")
+            return
         }
+        let shape = Self.shape(info, orientation: orientation)
+        if pose?.folds == true { newest = (pixels, shape) }
         let t = now
         pending = (pixels, t, shape)
         guard !scheduled else { return }
@@ -194,7 +189,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         described(ScreenFit.note(size, marked: shape.marked, content: shape.content, plan: plan))
         let turns: [CGImagePropertyOrientation] = [.up, .right, .down, .left]
         let part = image.cropped(to: place(plan.crop).integral).oriented(turns[plan.turn & 3])
-        let target = pose.size(within: 1536)
+        let target = pose.folds ? pose.size(within: 1536) : ScreenFit.renderSize(part.extent.size)
         return part.transformed(by: CGAffineTransform(translationX: -part.extent.minX, y: -part.extent.minY)
             .concatenating(CGAffineTransform(scaleX: target.width / part.extent.width, y: target.height / part.extent.height)))
             .cropped(to: CGRect(origin: .zero, size: target))
@@ -211,11 +206,25 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         // system may revoke GPU access. The stream normally scales at source.
         let image = CIImage(cvPixelBuffer: pixels)
         let scaled: CIImage
-        if let pose, pose.folds {
-            scaled = screen(image, shape, pose: pose)
+        let display = pose
+        if let display {
+            scaled = screen(image, shape, pose: display)
+            // A rotation can arrive ahead of the paired display update.
+            // Never send a picture with the old panel mapping.
+            guard display.folds || ScreenFit.alike(scaled.extent.size, display.upright) else {
+                lock.withLock { current = nil; videoAt = 0 }
+                return
+            }
         } else {
-            let ratio = min(1, 1536 / image.extent.height)
-            scaled = image.transformed(by: CGAffineTransform(scaleX: ratio, y: ratio))
+            // Without a panel reading only an unturned iPhone is unambiguous.
+            guard shape.marked == 0, image.extent.height > image.extent.width else {
+                finish("Couldn’t confirm the display orientation. Start sharing again.")
+                return
+            }
+            let target = ScreenFit.renderSize(image.extent.size)
+            scaled = image.transformed(by: CGAffineTransform(scaleX: target.width / image.extent.width,
+                                                             y: target.height / image.extent.height))
+                .cropped(to: CGRect(origin: .zero, size: target))
         }
         guard let output = renderer.createCGImage(scaled, from: scaled.extent.integral,
                                                    format: .RGBA8, colorSpace: space) else {
@@ -223,7 +232,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
             return
         }
         let change = lock.withLock { () -> (@Sendable () -> Void)? in
-            guard sink != nil else { return nil }
+            guard sink != nil, shown == display else { return nil }
             current = output
             videoAt = when
             return changed
@@ -259,7 +268,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     private var cleanup: Task<Void, Never>?
     private static weak var audioOwner: PhoneCapture?
 
-    /// Set for a phone with two screens. Others stay as they are.
+    /// Panel orientation from the paired display service.
     private(set) var pose: ScreenPose?
     init(pose: ScreenPose? = nil, pcm: @escaping (Data) -> Void) {
         self.pose = pose
@@ -344,10 +353,10 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
                 // Which screen this describes isn't certain, and the other one
                 // may light up later. Take whole frames and find it in them.
             } else if points.width > 0, points.height > 0 {
-                guard points.height > points.width else { end("Turn your iPhone upright and try again."); return }
-                let scale = min(max(1, CGFloat(filter.pointPixelScale)), 1536 / points.height)
-                config.width = max(2, Int((points.width * scale / 2).rounded()) * 2)
-                config.height = max(2, Int((points.height * scale / 2).rounded()) * 2)
+                let size = ScreenFit.renderSize(points, scale: max(1, CGFloat(filter.pointPixelScale)))
+                guard size != .zero else { end("Couldn’t read the display size."); return }
+                config.width = Int(size.width)
+                config.height = Int(size.height)
             }
             let output = PhoneMedia(pose: pose, pcm: pcm) { [weak self] message in
                 Task { @MainActor in self?.end(message) }
@@ -481,7 +490,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     init(pose: ScreenPose? = nil, pcm: @escaping (Data) -> Void) { super.init() }
     func follow(_ pose: ScreenPose) {}
     func watch(_ change: @escaping @Sendable () -> Void) {}
-    func present() { onEnd?("Use a physical iPhone to share the screen and microphone.") }
+    func present() { onEnd?("Use a physical device to share the screen and microphone.") }
     func stop() async { onReady = nil; onEnd = nil }
 }
 #endif

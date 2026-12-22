@@ -18,11 +18,15 @@ def verify(b,identifier):
     assert i['CFBundleIdentifier']==identifier
     assert ('NSCameraUsageDescription' in i)==(b==root)
     if int(i['CFBundleVersion'])>=6:
-        assert i['UIDeviceFamily']==[1]
+        assert i['UIDeviceFamily']==[1,2]
         assert not any(path.name in ('BuildManifest.plist', 'Image.dmg', 'DeveloperImage')
                        or path.suffix in ('.trustcache', '.cryptex_info', '.root_hash')
                        for path in b.rglob('*'))
         if b == root:
+            assert i['UIRequiresFullScreen']
+            assert i['UISupportedInterfaceOrientations']==['UIInterfaceOrientationPortrait']
+            assert set(i['UISupportedInterfaceOrientations~ipad'])=={
+                'UIInterfaceOrientation'+side for side in ('Portrait','PortraitUpsideDown','LandscapeLeft','LandscapeRight')}
             exe=(b/i['CFBundleExecutable']).read_bytes()
             assert b'https://gs.apple.com/TSS/controller?action=2' in exe
             assert b'raw.githubusercontent.com/doronz88/DeveloperDiskImage/' in exe
@@ -52,7 +56,7 @@ def verify(b,identifier):
     assert ent['application-identifier']==profile['Entitlements']['application-identifier']
     return dict(product=b.name,build=i['CFBundleVersion'],version=i['CFBundleShortVersionString'],
         developerProfile=bool(profile['Entitlements'].get('get-task-allow')),signature="valid", role="local route" if b==ext[0] else ("voice and control" if live else "visible target"))
-data=[verify(root,'io.github.pallavag.skydive.live'),verify(ext[0],'io.github.pallavag.skydive.live.route')]
+data=[verify(root,'dev.navan.mobiledive'),verify(ext[0],'dev.navan.mobiledive.route')]
 assert data[0]['build']==data[1]['build']
 live=int(data[0]['build'])>=3
 print(json.dumps({'products':data,'testBundleCount':0,'XCTest':False,'mic':live,'screenCapture':live,'mediaUpload':live},indent=2))

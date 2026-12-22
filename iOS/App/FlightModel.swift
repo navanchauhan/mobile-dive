@@ -153,6 +153,7 @@ final class TestRun:@unchecked Sendable {
         guard UIApplication.shared.applicationState == .active,
               UIApplication.shared.isProtectedDataAvailable,let v=target,
               let w=v.window, w.isKeyWindow, w.windowScene?.activationState == .foregroundActive,
+              FlightDevice.fullScreen(w),
               w.rootViewController?.presentedViewController==nil,!v.isHidden,v.alpha>0.95,
               v.isUserInteractionEnabled,v.bounds.width>80,v.bounds.height>80 else {return nil}
         let p=v.convert(CGPoint(x:v.bounds.midX,y:v.bounds.midY),to:w)
@@ -193,16 +194,18 @@ final class TestRun:@unchecked Sendable {
                 mark("route-active")
                 try await waitActive(4)
                 guard center() != nil else {throw FlightFault.panelOpen}
-                run=connector.driver;title="Connecting";info="Keep the phone upright."
+                run=connector.driver;title="Connecting";info="Keep the device still."
                 try await connector.open(pairing)
                 let connection=connector.driver
-                if let pose=await connection.readPose(),pose.folds {path.fact("Screens",pose.note)}
+
                 try Task.checkCancellation()
                 repairSuggested=false
                 mark("paired-service-ready")
                 title="Testing";info="Don’t touch the target."
                 try await Task.sleep(for:.milliseconds(450))
-                guard let point=center() else {throw FlightFault.panelOpen}
+                let pose=await connection.readPose()
+                if let pose,pose.folds {path.fact("Screens",pose.note)}
+                guard let point=center(),!FlightDevice.isPad || pose != nil else {throw FlightFault.panelOpen}
                 expected=point;issued=now;armed=true
                 mark("sent-once")
                 let watchdog=Task { [weak self] in

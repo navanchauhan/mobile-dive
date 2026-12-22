@@ -28,14 +28,14 @@ struct FlightGuide: View {
     private var title: String {
         if device.pairing || device.busy { return device.title }
         if let fault { return fault.title }
-        if repair && !busy { return "Pair this iPhone again" }
+        if repair && !busy { return "Pair this \(FlightDevice.name) again" }
         if model.signingIn { return "Finish signing in" }
         if let t = model.supportStep.title { return t }
         if model.phase == .stopping { return model.status.isEmpty ? "Finishing up" : "Checking controls" }
         if model.phase != .idle { return "Checking controls" }
-        if !device.paired { return device.title.isEmpty ? "Your iPhone, by voice" : device.title }
+        if !device.paired { return device.title.isEmpty ? "Your \(FlightDevice.name), by voice" : device.title }
         if verified { return "Controls verified" }
-        return "Check this iPhone"
+        return "Check this \(FlightDevice.name)"
     }
     private var subtitle: String {
         if device.pairing || device.busy { return device.info }
@@ -49,7 +49,7 @@ struct FlightGuide: View {
         if busy { return model.status.isEmpty ? "Keep Mobile Dive open." : model.status }
         if !device.paired {
             return device.info.isEmpty
-                ? "Ask Skydive to open apps, tap and type. Pair this iPhone on Wi-Fi to get started."
+                ? "Ask Skydive to open apps, tap and type. Pair this \(FlightDevice.name) on Wi-Fi to get started."
                 : device.info
         }
         if complete {
@@ -58,14 +58,14 @@ struct FlightGuide: View {
         if verified {
             return model.brain.routed ? "Connect OpenRouter to use your own models." : "Connect ChatGPT to use Skydive."
         }
-        return "You’re paired. Let’s make sure Skydive can control your iPhone."
+        return "You’re paired. Let’s make sure Skydive can control your \(FlightDevice.name)."
     }
     private var note: String {
         if busy { return "" }
         if fault != nil { return "" }
         if repair { return "Approve Mobile Dive in Settings → Privacy & Security → Developer Mode." }
         let files = "Setup may download 20.5\u{00A0}MB and send device details to Apple."
-        if !device.paired { return "Pairing stays on your iPhone. " + files }
+        if !device.paired { return "Pairing stays on your \(FlightDevice.name). " + files }
         if offer { return "20.5 MB from GitHub or jsDelivr. Apple receives device details to approve setup." }
         if verified && !model.signedIn {
             return "Independent app. Sign-in may say Codex."
@@ -163,7 +163,7 @@ struct FlightGuide: View {
         ) {
             FlightPage(title: "Setup details", id: "flight.details.done", close: { showingDetails = false }) {
                 FlightSection {
-                    info("What it is", "iphone", .sky,
+                    info("What it is", FlightDevice.icon, .sky,
                         "Apple’s Developer Disk Image adds the controls Skydive needs. Use it only if you’re authorized to use Apple’s developer tools.")
                     info("Where it comes from", "arrow.down", .mint,
                         "Mobile Dive downloads 20.5 MB over Wi-Fi from doronz88’s DeveloperDiskImage mirror on GitHub, or its copy on jsDelivr, and checks every file against Xcode 27C47. It downloads before starting the local VPN, so your own VPN stays on until then.")
@@ -213,12 +213,12 @@ struct FlightGuide: View {
                 button("Try again", "prepare", action: model.prepareControls)
             default:
                 if device.paired { button("Try again", "verify", action: check) }
-                else { button("Pair this iPhone", "pair", action: device.pair) }
+                else { button("Pair this \(FlightDevice.name)", "pair", action: device.pair) }
             }
         } else if repair {
             button("Pair again", "repair", action: device.pair)
         } else if !device.paired {
-            button("Pair this iPhone", "pair", action: device.pair)
+            button("Pair this \(FlightDevice.name)", "pair", action: device.pair)
         } else if offer {
             button("Download and install", "prepare", action: model.prepareControls)
         } else if !verified {

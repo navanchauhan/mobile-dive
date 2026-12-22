@@ -1,5 +1,17 @@
 import SwiftUI
 
+@MainActor enum FlightDevice {
+    static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    static var name: String { isPad ? "iPad" : "iPhone" }
+    static var icon: String { isPad ? "ipad" : "iphone" }
+
+    static func fullScreen(_ window: UIWindow) -> Bool {
+        guard isPad else { return true }
+        guard let scene = window.windowScene, scene.screen == UIScreen.main else { return false }
+        return window.convert(window.bounds, to: scene.screen.coordinateSpace) == scene.screen.bounds
+    }
+}
+
 @main struct FlightApp: App {
     @StateObject private var check = FlightModel()
     @StateObject private var live = FlightLive()
@@ -54,7 +66,7 @@ struct FlightView: View {
     private var action: some View {
         Button(
             model.repairSuggested || model.fault?.fix == .pair
-                ? "Pair again" : model.paired ? "Test one tap" : "Pair this iPhone"
+                ? "Pair again" : model.paired ? "Test one tap" : "Pair this \(FlightDevice.name)"
         ) {
             if model.paired && !model.repairSuggested && model.fault?.fix != .pair { model.test() } else { model.pair() }
         }.buttonStyle(FlightButton())
@@ -68,7 +80,7 @@ struct FlightView: View {
                     VStack(spacing: 12) {
                         Text(
                             model.title.isEmpty
-                                ? (model.paired ? "Ready for a tap" : "Pair this iPhone") : model.title
+                                ? (model.paired ? "Ready for a tap" : "Pair this \(FlightDevice.name)") : model.title
                         )
                         .font(.title.bold()).tracking(-0.75)
                         .accessibilityAddTraits(.isHeader)
@@ -76,7 +88,7 @@ struct FlightView: View {
                             model.info.isEmpty
                                 ? (model.paired
                                     ? "Keep your hands off the blue target. Mobile Dive will tap it for you."
-                                    : "Pair this iPhone to try one tap here.") : model.info
+                                    : "Pair this \(FlightDevice.name) to try one tap here.") : model.info
                         )
                         .font(.body).foregroundStyle(FlightPalette.detail).lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -121,7 +133,7 @@ struct FlightView: View {
                                 Text(
                                     model.paired
                                         ? "Stay on trusted Wi-Fi. This test uses a local VPN and may disconnect another VPN."
-                                        : "Approve in iOS Settings. The pairing stays on this iPhone."
+                                        : "Approve in iOS Settings. The pairing stays on this \(FlightDevice.name)."
                                 )
                                 .font(.footnote).foregroundStyle(FlightPalette.detail).lineSpacing(2)
                                 .fixedSize(horizontal: false, vertical: true)

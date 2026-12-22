@@ -66,7 +66,7 @@ final class FlightDriver:@unchecked Sendable {
     }
     /// The setup test's single tap, limited to the middle of our own screen.
     func tapTarget(_ point:CGPoint)async->TapReceipt {
-        await serial { [self] in stopped ? .failed : link.send(spot(point)) }
+        await serial { [self] in stopped ? .failed : link.send(pose?.touch(point) ?? point) }
     }
     private let poseLock=NSLock()
     private var shown:ScreenPose?
@@ -82,10 +82,6 @@ final class FlightDriver:@unchecked Sendable {
             poseLock.withLock{shown=next}
             return next
         }
-    }
-    private func spot(_ point:CGPoint)->CGPoint {
-        guard let pose,pose.folds else {return point}
-        return pose.touch(point)
     }
     func support() async -> FlightSupport {
         await serial { [self] in
@@ -190,10 +186,15 @@ final class FlightDriver:@unchecked Sendable {
     }
     /// Sends one gesture at once. The session follows the foreground app beside
     /// this and refuses commands meant for a previous one. Never sent twice.
-    func issue(_ input:Gesture,app:String?=nil,before:TimeInterval)async ->Delivery {
+    func issue(_ input:Gesture,app:String?=nil,before:TimeInterval,display:ScreenPose?=nil)async ->Delivery {
         guard FlightPolicy.supports(input) else {return .changed}
         return await serial { [self] in
             guard !stopped,let d=link.device,ProcessInfo.processInfo.systemUptime<before else {return .changed}
+            // Compare on the input queue so a rotation during dispatch
+            // cannot retarget a tap or split a drag between two orientations.
+            let panel=pose
+            guard display == nil || display == panel else {return .changed}
+            func spot(_ point:CGPoint)->CGPoint {panel?.touch(point) ?? point}
             let p:UnsafeMutablePointer<CChar>?
             switch input {
             case .open:

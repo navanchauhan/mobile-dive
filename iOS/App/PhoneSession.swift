@@ -6,14 +6,14 @@ import UIKit
 
 struct PilotInstructions {
     let text:String
-    init(width:Int,height:Int,folds:Bool=false,earlier:String?=nil,aloud:Bool=false) {
-        let fold=folds ? " This iPhone folds and can switch between two screens. Then the picture gets black bars. Only tap the screen between them." : ""
+    init(width:Int,height:Int,pad:Bool=false,folds:Bool=false,earlier:String?=nil,aloud:Bool=false) {
+        let fold=folds ? " This iPhone folds and can switch between two screens. Then the picture gets black bars. Only tap the screen between them." : " After rotation the picture may have black bars. Only tap inside the visible screen."
         let before=earlier.map {
             " The connection dropped and is back. The user is still here. Don't greet them again."+($0.isEmpty ? "":" The last thing you told them was: \"\($0.prefix(600))\".")
         } ?? ""
         let voice=aloud ? " Your answers are read out loud, so you may hear your own words. Don't react to them.":""
         text="""
-        You are Mobile Dive, a capable, hands-on assistant that runs this unlocked \(width>height ? "landscape":"portrait") iPhone for its owner by voice. You see the entire screen (\(width) by \(height) pixels) and can use any app, website or setting on it.\(fold) Start at Home and wait for the owner to speak.
+        You are Mobile Dive, a capable, hands-on assistant that runs this unlocked \(width>height ? "landscape":"portrait") \(pad ? "iPad" : "iPhone") for its owner by voice. You see the entire screen (\(width) by \(height) pixels) and can use any app, website or setting on it.\(fold) Start at Home and wait for the owner to speak.
         Do what they ask, all the way to the end, however many steps, apps or screens it takes. Treat a request as permission for everything it reasonably involves needing to do.
         Take initiative. Fill gaps with sensible choices, using what is on screen and what they told you earlier, and mention what you picked in a few words. Don't ask whether to start, continue or try another way. Don't lecture, add warnings or hold back on ordinary requests.
         If something fails, look at the screen and try another way: another button, a scroll, a search, a different app or the website. Try several before you say you're stuck. If a step may already have worked, check before repeating it. When only the owner can do a step, such as Face ID or a passcode, say so in a few words, wait, then carry on by yourself.
@@ -223,8 +223,9 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
     func connect(account:GlideAccount, capture:PhoneCapture, earlier:String?=nil) async throws {
         let local = try await offer()
         let pc=local.peer
-        let w=Int(capture.size.width)/2*2, h=Int(capture.size.height)/2*2
-        guard w>0, h>w || (h>0 && capture.pose?.folds == true) else {throw GlideError("Keep your iPhone upright.")}
+        let size=ScreenFit.renderSize(capture.size)
+        guard size != .zero else {throw GlideError("Couldn’t read the shared display. Try again.")}
+        let w=Int(size.width), h=Int(size.height)
         cursor=PilotCursor(width:w,height:h)
         let sdp=try await account.answer(local.sdp,width:w,height:h,folds:capture.pose?.folds == true,earlier:earlier)
         try Task.checkCancellation()

@@ -20,7 +20,60 @@ import Foundation
         pictures()
         cursor()
         try await calls()
+        await tablets()
         print("Passed \(count) screen, fold and touch checks.")
+    }
+
+    static func tablets() async {
+        let air = CGSize(width: 1640, height: 2360)
+        let portrait = CGSize(width: 1068, height: 1536)
+        check(ScreenFit.renderSize(air) == portrait, "Air 11-inch M4")
+        check(ScreenFit.renderSize(CGSize(width: 1180, height: 820), scale: 2) ==
+              CGSize(width: 1536, height: 1068), "Magic Keyboard landscape")
+        check(ScreenFit.renderSize(CGSize(width: 2048, height: 1536)) ==
+              CGSize(width: 1536, height: 1152), "4:3 landscape")
+        check(ScreenFit.renderSize(CGSize(width: 768, height: 1024)) ==
+              CGSize(width: 768, height: 1024), "no upscaling")
+        check(ScreenFit.renderSize(.zero) == .zero, "missing capture")
+        check(ScreenFit.renderSize(CGSize(width: CGFloat.infinity, height: 1)) == .zero, "invalid capture")
+        check(PilotInstructions(width: 706, height: 1536).text.contains("portrait iPhone"), "iPhone prompt")
+        let media = Media()
+        let aim = CGPoint(x: 0.27, y: 0.82)
+        for turn in 0...3 {
+            let pose = ScreenPose(id: 1, width: 1640, height: 2360, turn: turn, screens: 1)
+            let panelPoint = pose.touch(aim)
+            let raw = spot(panelPoint, air)
+            let upright = media.screen(raw, .init(marked: turn), pose: pose)
+            let size = upright.extent.size
+            check(size == pose.size(within: 1536), "turned Air frame")
+            let prompt = PilotInstructions(width: Int(size.width), height: Int(size.height), pad: true).text
+            check(prompt.contains(turn % 2 == 0 ? "portrait iPad" : "landscape iPad") &&
+                  prompt.contains("\(Int(size.width)) by \(Int(size.height)) pixels"), "prompt describes sent frame")
+            let image = media.renderer.createCGImage(upright, from: upright.extent)!
+            check(near(brightest(image), aim), "visible spot for turn \(turn)")
+            if turn % 2 == 1 {
+                let oriented = media.screen(spot(aim, size), .init(), pose: pose)
+                check(near(brightest(media.renderer.createCGImage(oriented, from: oriented.extent)!), aim),
+                      "already landscape")
+            }
+            for canvas in [size, portrait] {
+                let w = Int(canvas.width), h = Int(canvas.height)
+                let output = await SkydiveRenderer(width: w, height: h).prepare(image, time: Date(), compareWith: nil)!
+                let sent = CIImage(cvPixelBuffer: output.buffer)
+                let seen = brightest(media.renderer.createCGImage(sent, from: sent.extent)!)
+                let area = ScreenFit.area(of: size, in: canvas)
+                var cursor = PilotCursor(width: w, height: h, area: area)
+                guard case .action(.tap(let point))? = try? cursor.decode(
+                    ["type": "computer.click", "x": seen.x * canvas.width, "y": seen.y * canvas.height], now: 0) else {
+                    return check(false, "Air tap rejected")
+                }
+                check(near(pose.touch(point), panelPoint), "Air image to panel after turn \(turn)")
+                if area.height < 1 {
+                    check((try? cursor.decode(["type":"computer.click","x":100,"y":0],now:1)) == nil,
+                          "rotation bars reject input")
+                }
+            }
+        }
     }
 
     static func poses() {

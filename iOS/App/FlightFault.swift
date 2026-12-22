@@ -189,7 +189,7 @@ extension FlightFault {
         steps: ["Turn cellular back on if you still need it.", "Tap Try again when you’re ready."])
     static let home = Self(code: 63, title: "The Home Screen didn’t open",
         message: "Mobile Dive couldn’t confirm a safe place to start.",
-        steps: ["Keep the phone unlocked and upright, then start again."])
+        steps: ["Keep the device unlocked and full screen, then start again."])
     static let setupTimeout = Self(code: 64, title: "Setup took too long",
         message: "Mobile Dive stopped so the local VPN wouldn’t stay on.",
         steps: ["Tap Try again.", "If it repeats, restart your iPhone."])

@@ -19,9 +19,7 @@ struct ScreenPose: Equatable, Sendable, Decodable {
     var upright: CGSize { turn % 2 == 0 ? panel : CGSize(width: height, height: width) }
     /// The upright screen with its longer side at most `limit`, in even pixels.
     func size(within limit: CGFloat) -> CGSize {
-        let scale = min(1, limit / max(upright.width, upright.height))
-        func even(_ side: CGFloat) -> CGFloat { max(2, (side * scale / 2).rounded() * 2) }
-        return CGSize(width: even(upright.width), height: even(upright.height))
+        ScreenFit.renderSize(upright, limit: limit)
     }
     /// Where a point of the upright screen is on the panel, both as fractions.
     /// Measured on an iPhone Duo by DIYgod/pinky and pymobiledevice3.
@@ -41,6 +39,16 @@ struct ScreenPose: Equatable, Sendable, Decodable {
 /// frame of a turned screen, a turned one, or one with bars around it after a
 /// fold. Only shapes are compared. Origins are at the top left.
 enum ScreenFit {
+    /// The stream and encoder need even pixel dimensions. Limit the long edge
+    /// in either orientation without forcing a particular tablet aspect ratio.
+    static func renderSize(_ size: CGSize, scale: CGFloat = 1, limit: CGFloat = 1536) -> CGSize {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              scale.isFinite, scale > 0 else { return .zero }
+        let ratio = min(scale, limit / max(size.width, size.height))
+        func even(_ side: CGFloat) -> CGFloat { max(2, (side * ratio / 2).rounded() * 2) }
+        return CGSize(width: even(size.width), height: even(size.height))
+    }
+
     struct Plan: Equatable {
         var crop: CGRect
         /// Quarter turns clockwise.

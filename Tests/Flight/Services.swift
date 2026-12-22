@@ -48,7 +48,9 @@ enum FlightPort {
 @MainActor final class FlightDriver {
     func stop(){}
     func close()async {}
-    func readPose()async->ScreenPose? {nil}
+    func readPose()async->ScreenPose? {
+        ScreenPose(id:1,width:1640,height:2360,turn:0,screens:1)
+    }
     func support()async->FlightSupport {.ready}
     func tapTarget(_ point:CGPoint)async->TapReceipt {
         // Simulates only a successful transport response. It cannot register a hit.

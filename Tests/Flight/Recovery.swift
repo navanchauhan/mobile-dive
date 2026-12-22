@@ -87,7 +87,7 @@ class Feed {
         t.link?.marks=[];t.stranger=nil
         t.driver?.asked=0
         t.pid=42;t.revision=3
-        // Other phones are never asked which screen is lit during a call.
+        // Without an initial reading there is no panel to follow.
         let phone=t.driver!
         let revisions=t.session!.revisions
         precondition(phone.asked==0 && t.link?.marks.isEmpty==true)
@@ -105,6 +105,12 @@ class Feed {
         let asked=phone.asked
         for _ in 0..<200 where phone.asked<asked+2 {try await Task.sleep(for:.milliseconds(25))}
         precondition(t.capture?.pose==inner && t.revision==4)
-        print("Passed 12s of failed lookups with input live, two channel resets, driver replacement, view invalidation, silent recovery, app switches and a fold")
+        t.capture?.pose=ScreenPose(id:1,width:1640,height:2360,turn:0,screens:1)
+        phone.pose=ScreenPose(id:1,width:1640,height:2360,turn:3,screens:1)
+        await t.followDisplay(t.ticket,driver:phone)
+        precondition(t.revision==5 && t.session?.revisions==revisions+2 && t.link?.marks.last=="rotation")
+        await t.followDisplay(t.ticket,driver:phone)
+        precondition(t.revision==5 && t.capture?.pose==phone.pose)
+        print("Passed 12s of failed lookups with input live, two channel resets, driver replacement, view invalidation, silent recovery, app switches, a fold and iPad rotation")
     }
 }

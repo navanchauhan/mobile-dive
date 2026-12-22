@@ -529,9 +529,20 @@ import AVFAudio
         throw FlightFault.panelOpen
     }
     private func present(_ id:UUID){
+        if FlightDevice.isPad {
+            let windows=app.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            guard windows.count==1,let window=windows.first,FlightDevice.fullScreen(window) else {
+                finish(.session("Open Mobile Dive full screen on the iPad and try again."),code:"windowed")
+                return
+            }
+        }
+        guard !FlightDevice.isPad || driver?.pose != nil else {
+            finish(.session("Couldn’t confirm the iPad display orientation. Try again in full screen."),code:"display-unavailable")
+            return
+        }
         let service=dial(), sound=microphone
         sound.use(service.voice)
-        let screen=PhoneCapture(pose:driver?.pose.flatMap{$0.folds ? $0:nil}){data in sound.push(data)}
+        let screen=PhoneCapture(pose:driver?.pose){data in sound.push(data)}
         session=service;capture=screen;phase = .sharing;status=""
         screen.onEnd={ [weak self] failure in
             guard let self,self.ticket==id else {return}
@@ -548,7 +559,7 @@ import AVFAudio
                     try self.check(id)
                     guard let control=self.driver,let path=self.link,self.tunnel?.connected==true else {throw FlightFault.vpnLost}
                     try await self.verifyFront(id,control:control,path:path)
-                    await self.followFold(id,driver:control)
+                    await self.followDisplay(id,driver:control)
                     guard self.app.applicationState == .active else {throw CancellationError()}
                     path.mark("pre-service")
                     self.status="Keep Mobile Dive open."
@@ -718,7 +729,7 @@ import AVFAudio
                 case .replaceDriver:front=await self.replaceDriver(id,old:driver)
                 }
                 guard self.ticket==id else {continue}
-                await self.followFold(id,driver:driver)
+                if let current=self.driver {await self.followDisplay(id,driver:current)}
                 guard self.ticket==id else {continue}
                 if let front,front.valid {
                     let resumed=self.recovery.paused
@@ -732,13 +743,12 @@ import AVFAudio
         }
     }
 
-    /// A phone with two screens can be folded, opened or turned at any time.
-    /// Follow the lit screen, and drop what was meant for the other one.
-    private func followFold(_ id:UUID,driver:FlightDriver) async {
-        guard let known=capture?.pose,known.folds,let next=await driver.readPose(),
+    /// Drop commands for the previous orientation or folded screen.
+    private func followDisplay(_ id:UUID,driver:FlightDriver) async {
+        guard let known=capture?.pose,let next=await driver.readPose(),
               ticket==id,self.driver===driver,next != known else {return}
         link?.fact("Screens",next.note)
-        link?.mark("fold",note:"using \(next.id) turned \(next.turn)")
+        link?.mark(next.folds ? "fold" : "rotation",note:"using \(next.id) turned \(next.turn)")
         let since=now
         capture?.follow(next)
         guard phase == .live else {return}
@@ -752,7 +762,9 @@ import AVFAudio
         guard tunnel?.connected==true,let data=try? PairStore.read() else {return nil}
         let replacement=FlightDriver(names:old.names)
         let opened=await replacement.open(data,port:FlightPort.remembered() ?? FlightPort.usual)
-        if opened.opening == .ready,old.pose?.folds == true {await replacement.readPose()}
+        if opened.opening == .ready,old.pose != nil {
+            guard await replacement.readPose() != nil else {await replacement.close();return nil}
+        }
         guard opened.opening == .ready,
               ticket==id,!Task.isCancelled,let front=await replacement.current(budget:2000),
               front.valid,ticket==id,phase == .live,driver===old,!Task.isCancelled else {
@@ -811,7 +823,7 @@ import AVFAudio
         let deadline=origin+(command.navigation ? 4.5:1.55)
         guard now<deadline,open(),revision==view,service.alive else {rejected+=1;return false}
         if command.navigation {arriving=deadline}
-        let sent=await driver.issue(command,app:requested,before:deadline)
+        let sent=await driver.issue(command,app:requested,before:deadline,display:capture.pose)
         try check(id)
         guard sent == .sent else {arriving=0;rejected+=1;return false}
         events+=1

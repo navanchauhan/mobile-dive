@@ -38,7 +38,7 @@ struct SettingsPage: View {
         FlightPage(title: "Settings", close: close) {
             SettingsSummary(paired: paired, signedIn: signedIn, muted: microphone == .denied, brain: brain)
             FlightSection {
-                Status(title: "This iPhone", icon: "iphone", hue: .sky, state: paired ? "Paired" : "Pair", good: paired,
+                Status(title: "This \(FlightDevice.name)", icon: FlightDevice.icon, hue: .sky, state: paired ? "Paired" : "Pair", good: paired,
                     id: "settings.pair") { go(.pair) }
                 Button { choosing = true } label: {
                     FlightRow(title: "Your AI", note: "\(brain.routed ? "Your own mix with \(mix.hands.name)" : "Skydive by OpenAI")", icon: "sparkles", hue: .lilac) { RowArrow() }
@@ -57,16 +57,18 @@ struct SettingsPage: View {
                     action: AppSettings.notifications)
             }
             SettingsVoice()
-            FlightSection {
-                DisclosureGroup { Text(ActionButton.steps) } label: {
-                    FlightRow(title: "Action button", note: "Start a call with one press", icon: "button.programmable", hue: .sky)
+            if !FlightDevice.isPad {
+                FlightSection {
+                    DisclosureGroup { Text(ActionButton.steps) } label: {
+                        FlightRow(title: "Action button", note: "Start a call with one press", icon: "button.programmable", hue: .sky)
+                    }
+                    .disclosureGroupStyle(FlightDisclosure()).accessibilityIdentifier("flight.action")
                 }
-                .disclosureGroupStyle(FlightDisclosure()).accessibilityIdentifier("flight.action")
             }
             if paired {
                 FlightSection(title: "Something not working?",
                     footer: "Checks use a local VPN that may disconnect another VPN. No screen sharing or call.") {
-                    Step(title: "Check connection", note: "See if this iPhone can be controlled", icon: "antenna.radiowaves.left.and.right",
+                    Step(title: "Check connection", note: "See if this \(FlightDevice.name) can be controlled", icon: "antenna.radiowaves.left.and.right",
                         hue: .sky, id: "check") { go(.check) }
                     Step(title: "Test one tap", note: "Watch Mobile Dive tap a target", icon: "hand.tap.fill", hue: .lilac, id: "test") { go(.test) }
                     Step(title: "Pair again", note: "If iOS stopped accepting this pairing", icon: "link", hue: .mint, id: "settings.repair") { go(.pair) }
@@ -108,7 +110,7 @@ private struct SettingsSummary: View {
     let muted: Bool
     let brain: Brain
     private var words: (title: LocalizedStringKey, note: LocalizedStringKey) {
-        if !paired { return ("Set up this iPhone", "Pair it on Wi-Fi, then connect \(brain.account).") }
+        if !paired { return ("Set up this \(FlightDevice.name)", "Pair it on Wi-Fi, then connect \(brain.account).") }
         if !signedIn { return ("Almost ready", "Connect \(brain.account) to start talking.") }
         if muted { return ("\(brain.name) can’t hear you", "Turn on the microphone to start talking.") }
         return ("Ready to go", "Start a call and say what you need.")
@@ -260,7 +262,7 @@ private struct SettingsPrivacy: View {
                 .confirmationDialog("Remove the pairing and local VPN?", isPresented: $removing, titleVisibility: .visible) {
                     Button("Remove pairing", role: .destructive, action: forget)
                 } message: {
-                    Text("Skydive can’t control this iPhone until you pair again.")
+                    Text("Skydive can’t control this \(FlightDevice.name) until you pair again.")
                 }
             }
         }

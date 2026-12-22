@@ -6,6 +6,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/flight-screens.XXXXXXXX")
 trap 'rm -r "$work"' EXIT
 {
  echo 'import ImageIO'
+ sed -n '/^struct PilotInstructions {/,/^}$/p' iOS/App/PhoneSession.swift
  sed '$d' Tests/Flight/Screens.swift
  sed -n '/^    private struct Shape {/,/^    }$/p; /^    private func screen(/,/^    }$/p' iOS/App/Capture.swift | sed 's/^    private /    /'
  echo '}'
