@@ -93,7 +93,9 @@ import XCTest
     }
     /// A failure names itself, says what to do and offers a private report.
     func testFaultExplainsItself() {
-        let app=open("--test-paired","--test-signed-in","--test-not-found")
+        // Begin after setup even when run alone. Otherwise the automatic
+        // first check consumes the one simulated failure before Settings opens.
+        let app=open("--test-paired","--test-signed-in","--test-not-found","--test-preview","ready")
         defer {app.terminate()}
         button(app,"flight.settings").tap()
         button(app,"flight.guide").tap()
