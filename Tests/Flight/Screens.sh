@@ -8,6 +8,10 @@ cp iOS/App/KeyboardLayouts.json "$work/"
 {
  echo 'import ImageIO'
  sed -n '/^struct PilotInstructions {/,/^}$/p' iOS/App/PhoneSession.swift
+ sed -n '/^enum CaptureStep:/,/^}$/p' iOS/App/Capture.swift
+ sed '$d' Tests/Flight/Voice.swift
+ sed -n '/^    func prepareControlPlayback(.*-> Bool {$/,/^    }$/p; /^    private func configureAudio(/,/^    }$/p' iOS/App/Capture.swift
+ echo '}'
  sed '$d' Tests/Flight/Screens.swift
  sed -n '/^    private static func streamDiagnostic(/,/^    }$/p; /^    private struct Shape {/,/^    }$/p; /^    private func screen(/,/^    }$/p' iOS/App/Capture.swift | sed 's/^    private /    /'
  echo '}'

@@ -9,6 +9,10 @@ enum ActionButton {
     static let steps = "In iPhone Settings, open Action Button, swipe to Shortcut and choose Mobile Dive, then Start a Call. Press it to start a call and again to end it. You can also say “Hey Siri, start Mobile Dive.”"
 }
 
+enum ControlButton {
+    static let steps = "Open Control Center, tap +, then Add a Control and choose Mobile Dive. In a full-screen app, press the control to start a new call. Choose Share Entire Screen with the microphone on. Press the control again to stop."
+}
+
 /// How answers sound. Kept on this phone.
 enum SpeechChoice {
     static let speaks = "flight.speaks", better = "flight.betterVoice", listens = "flight.listensWhileSpeaking"
@@ -32,6 +36,7 @@ struct SettingsPage: View {
     @AppStorage(Edition.key) private var edition = Edition.system
     @State private var choosing = false
     @State private var mix = RouterSetup.saved
+    @AppStorage(ControlVPN.key) private var switchVPN = ControlVPN.defaultValue
     /// iOS hasn't asked yet, or hasn't said.
     private var unknown: Bool { alerts == nil || alerts == .notDetermined }
 
@@ -82,6 +87,13 @@ struct SettingsPage: View {
                     }
                     .disclosureGroupStyle(FlightDisclosure()).accessibilityIdentifier("flight.action")
                 }
+            }
+            FlightSection {
+                DisclosureGroup { Text(ControlButton.steps) } label: {
+                    FlightRow(title: "Control Center", note: "Start a call without leaving your app")
+                }
+                .disclosureGroupStyle(FlightDisclosure()).accessibilityIdentifier("flight.control")
+                Switch(title: "Replace another VPN", note: "If it can’t carry a Control Center call, allow switching after you share.", on: $switchVPN)
             }
             if paired {
                 FlightSection(title: "Connection and setup",

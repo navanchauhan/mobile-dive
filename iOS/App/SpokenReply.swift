@@ -3,12 +3,13 @@ import Foundation
 import NaturalLanguage
 
 /// Reads Skydive's answers out loud, with the better voice or the phone's own.
-/// iOS won't let an app that shares the screen start sound from behind another
-/// app. So silence plays from the moment sharing begins, and the voice joins it.
+/// A call started in the background may have no app-managed audio session.
+/// In that case iOS routes the synthesizer's speech independently.
 /// The shared microphone has no echo cancelling. Skydive hears the voice too,
 /// unless its owner chose to pause the microphone until it has finished.
 @MainActor final class SpokenReply {
     private var synthesizer = SpokenReply.fresh()
+    private var systemSpeech = false
     private let microphone: MicRoute
     private var voices = [String: AVSpeechSynthesisVoice]()
     private var turn: Task<Void, Never>?
@@ -25,11 +26,18 @@ import NaturalLanguage
     init(_ microphone: MicRoute) {
         self.microphone = microphone
     }
-    private static func fresh() -> AVSpeechSynthesizer {
+    private static func fresh(systemSpeech: Bool = false) -> AVSpeechSynthesizer {
         let next = AVSpeechSynthesizer()
-        // The call's own audio session, so the microphone keeps its settings.
-        next.usesApplicationAudioSession = true
+        next.usesApplicationAudioSession = !systemSpeech
         return next
+    }
+    @discardableResult func begin(systemSpeech: Bool) -> Bool {
+        if self.systemSpeech != systemSpeech {
+            self.systemSpeech = systemSpeech
+            synthesizer = Self.fresh(systemSpeech: systemSpeech)
+        }
+        prepare()
+        return !systemSpeech && engine?.isRunning == true && player?.isPlaying == true
     }
     private var now: Double { ProcessInfo.processInfo.systemUptime }
     /// An answer is being read out. Never longer than any voice needs.
@@ -41,16 +49,24 @@ import NaturalLanguage
         return !outputs.isEmpty && outputs.allSatisfy { [.headphones, .bluetoothHFP, .bluetoothLE].contains($0) }
     }
 
-    /// Call this while the app is in front, at the start of a call and on every
-    /// return to it. A phone call or new headphones can stop the sound.
+    /// Called when playback becomes available and again after interruptions.
     func prepare() {
-        guard SpeechChoice.aloud, engine?.isRunning != true else { return }
+        guard !systemSpeech, SpeechChoice.aloud,
+              engine?.isRunning != true || player?.isPlaying != true else { return }
         // A stopped engine can restart and still play nothing. Use a new one.
+        engine?.stop()
+        engine = nil
+        player = nil
         let engine = AVAudioEngine(), player = AVAudioPlayerNode()
         engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: Self.sound)
-        guard (try? engine.start()) != nil else { return }
-        player.play()
+        do {
+            try engine.connectNode(player, to: engine.mainMixerNode, format: Self.sound)
+            try engine.start()
+            try player.playAudio()
+        } catch {
+            engine.stop()
+            return
+        }
         self.engine = engine
         self.player = player
         BetterVoice.shared.warm()
@@ -66,21 +82,24 @@ import NaturalLanguage
     func say(_ text: String) {
         guard SpeechChoice.aloud else { return }
         prepare()
-        guard engine?.isRunning == true else { onSpoken?("no sound from behind another app"); return }
+        if !systemSpeech && (engine?.isRunning != true || player?.isPlaying != true) {
+            begin(systemSpeech: true)
+        }
         // An answer that grew carries on. A new one replaces the old.
         let more = speaking && !voiced.isEmpty && text.hasPrefix(voiced)
         let words = (more ? String(text.dropFirst(voiced.count)) : text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
         turn?.cancel()
         if !more { hush() }
-        let inEar = Self.inEar, open = inEar || SpeechChoice.open
+        // A system-managed voice may be using a different output route.
+        let inEar = !systemSpeech && Self.inEar, open = inEar || SpeechChoice.open
         microphone.speaking(muted: !open)
         // Asked, not told, when it ends. A missed callback would leave
         // Skydive deaf for the rest of the call.
         turn = Task { [weak self] in
             guard let self else { return }
             let start = now, language = Self.language(of: words)
-            let sound = await BetterVoice.shared.sound(for: words, language: language)
+            let sound = systemSpeech ? nil : await BetterVoice.shared.sound(for: words, language: language)
             guard !Task.isCancelled else { return }
             let thought = now - start
             if let sound { play(sound) } else {
@@ -112,13 +131,13 @@ import NaturalLanguage
         if now < until {
             until = 0
             player?.stop()
-            player?.play()
+            try? player?.playAudio()
         }
         if synthesizer.isSpeaking {
             // One that is cut off and spoken to again can claim to be
             // speaking for good. Start over with another.
             synthesizer.stopSpeaking(at: .immediate)
-            synthesizer = Self.fresh()
+            synthesizer = Self.fresh(systemSpeech: systemSpeech)
         }
     }
     private func play(_ sound: [Float]) {

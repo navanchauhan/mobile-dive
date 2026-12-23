@@ -85,8 +85,11 @@ import Foundation
                 failures = 0
                 microphone.send = { [weak ears] in ears?.send($0) }
                 if !greeted {
-                    greeted = true
                     active = true
+                    // A rejected foreground or media check is a failed start,
+                    // never a dropped listener that can skip the check.
+                    try await onConnected?()
+                    greeted = true
                     warm()
                     pump = Task { [weak self] in
                         while !Task.isCancelled {
@@ -94,7 +97,6 @@ import Foundation
                             await self?.follow()
                         }
                     }
-                    try await onConnected?()
                 }
                 while let words = try await ears.next() {
                     guard active else { return }
@@ -102,6 +104,7 @@ import Foundation
                 }
             } catch {
                 ears.close()
+                if active && !greeted { throw error }
                 if !active, greeted { return }
                 if error is CancellationError || error is GlideError { throw error }
                 failures += 1

@@ -17,7 +17,7 @@ struct HelpPage: View {
         FlightPage(title: "How it works", close: close) {
             FlightSection(title: "A call in three steps") {
                 HelpStep(number: 1, title: "Start", words: "Tap Start Skydive, turn on the microphone and share your entire screen.")
-                HelpStep(number: 2, title: "Talk", words: "New calls start at Home. Say what you want Skydive to do. When resuming a saved task, switch directly to the app you want.")
+                HelpStep(number: 2, title: "Talk", words: "Start here for a new call at Home. From another app, use Control Center to stay there. Say what you want Skydive to do. When resuming a saved task, switch directly to the app you want.")
                 HelpStep(number: 3, title: "Answer or stop", words: "If Skydive asks you something, speak, reply to its notification or come back here. To end the call, tap the sharing indicator at the top of the screen or Stop Skydive. It also ends after 2 minutes without a request.")
             }
             FlightSection(title: "Try saying") {
@@ -32,6 +32,7 @@ struct HelpPage: View {
                 } else {
                     HelpTopic(title: "Action button", words: "\(ActionButton.steps)")
                 }
+                HelpTopic(title: "Control Center", words: "\(ControlButton.steps)")
                 HelpTopic(title: "What OpenAI receives",
                     words: "Your entire screen and your voice during a call, including app switches and notifications. Skydive can also control this \(FlightDevice.name) until the call ends. Keep sensitive information offscreen.")
                 HelpTopic(title: "Pairing",

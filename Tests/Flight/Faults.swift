@@ -41,7 +41,8 @@ import Foundation
 
     struct Trial {var fault:FlightFault?;var opens:[UInt16];var path:FlightPath;var routes:[RecoveryTunnel];var said:[String]}
     static func connect(adverts:[FlightPort.Advert]=[],denied:Bool=false,kind:FlightPath.Kind = .wifi,sweep:FlightDriver.Sweep=FlightDriver.Sweep(),
-                        leave:((FlightPath)->Void)?=nil,plan:@escaping (UInt16,Int)->(FlightStage,FlightCause)) async -> Trial {
+                        leave:((FlightPath)->Void)?=nil,allowRecovery:Bool=true,
+                        plan:@escaping (UInt16,Int)->(FlightStage,FlightCause)) async -> Trial {
         for key in ["flight.port","flight.port.boot"] {UserDefaults.standard.removeObject(forKey:key)}
         FlightDriver.plan=plan;FlightDriver.opens=[];FlightDriver.skipped=nil;FlightDriver.sweep=sweep;RecoveryTunnel.made=[]
         let path=FlightPath();path.kind=kind
@@ -50,7 +51,7 @@ import Foundation
             check:{},waitActive:{_ in},say:{said.append($0)},leaveCellular:leave.map{change in {change(path)}},
             renewed:{_,_ in renewed+=1},look:{.init(adverts:adverts,denied:denied)}))
         do {
-            try await link.open(Data([1]))
+            try await link.open(Data([1]),allowRecovery:allowRecovery)
             check(FlightPort.remembered()==FlightDriver.opens.last,"a working port is remembered")
             check(renewed==RecoveryTunnel.made.count-1,"the owner of the link learns about a new route")
             return Trial(fault:nil,opens:FlightDriver.opens,path:path,routes:RecoveryTunnel.made,said:said)
@@ -153,6 +154,15 @@ import Foundation
         var t=await connect{_,_ in (.done,.none)}
         check(t.fault==nil && t.opens==[49152] && t.routes.count==1,"direct")
         check(t.path.facts["Port"]=="usual" && t.routes[0].searches.isEmpty,"no search when it isn't needed")
+
+        t=await connect(allowRecovery:false){_,_ in (.done,.none)}
+        check(t.fault==nil && t.opens==[49152],"background connection to the paired phone")
+        t=await connect(allowRecovery:false){_,_ in (.greeting,.timeout)}
+        check(t.fault != nil && t.routes[0].searches.isEmpty && FlightDriver.skipped==nil,"no background port sweep")
+        t=await connect(allowRecovery:false){_,_ in (.tunnel,.timeout)}
+        check(t.fault != nil && t.routes.count==1 && t.opens.count==1,"no background route restart")
+        t=await connect(kind:.cellular,leave:{_ in preconditionFailure()},allowRecovery:false){_,_ in (.dial,.refused)}
+        check(t.fault == .cellular,"background launch leaves network settings alone")
 
         // The report behind this change: 49152 accepts and never answers.
         t=await connect(adverts:[.init(port:58104,local:true)]){port,_ in port==58104 ? (.done,.none):(.greeting,.timeout)}

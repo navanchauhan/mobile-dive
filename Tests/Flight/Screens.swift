@@ -22,6 +22,11 @@ import Foundation
         check(diagnostic("screen", -1) == nil, "owner stop is not a failure")
         check(diagnostic("screen", -2) == "SCStream -2", "screen error keeps only its code")
         check(diagnostic("private domain", -1) == "other stream error -1", "same code from another domain")
+        try VoiceCapture.check()
+        let steps:[CaptureStep] = [.category,.activate,.microphone,.screen,.stream]
+        check(Set(steps.map{$0.message(-3802)}).count == steps.count,"each start failure has a distinct message")
+        check(steps.allSatisfy{$0.message(-3802).contains("(-3802)")},"keep the signed system code")
+        check(!CaptureStep.stream.message(-3802).contains("microphone"),"screen failures don't blame the mic")
         poses()
         plans()
         pictures()
@@ -44,6 +49,8 @@ import Foundation
         check(ScreenFit.renderSize(.zero) == .zero, "missing capture")
         check(ScreenFit.renderSize(CGSize(width: CGFloat.infinity, height: 1)) == .zero, "invalid capture")
         let fresh = PilotInstructions(width: 1068, height: 1536, pad: true).text
+        let control = PilotInstructions(width: 1536, height: 1068, pad: true, fromControl: true).text
+        check(!control.contains("Start at Home") && control.contains("Stay on the current screen"), "Control Center keeps current app")
         let resumed = PilotInstructions(width: 1536, height: 1068, pad: true, earlier: "{}").text
         check(fresh.contains("Start at Home") && !resumed.contains("Start at Home"), "fresh session only")
         check(resumed.contains("Stay on the current screen") && !resumed.contains("Afterwards open that app"), "continuation")

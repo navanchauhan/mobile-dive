@@ -3,6 +3,24 @@ import CoreGraphics
 import Foundation
 import UIKit
 
+/// Keep system messages, userInfo and media out of diagnostics.
+enum CaptureStep: String {
+    case category = "audio-category", activate = "audio-activate"
+    case microphone = "capture-mic", screen = "capture-screen", stream = "capture-start"
+
+    func message(_ code: Int) -> String {
+        let text: String
+        switch self {
+        case .category: text = "iOS couldn’t configure call audio."
+        case .activate: text = "iOS couldn’t activate call audio."
+        case .microphone: text = "iOS couldn’t attach the shared microphone."
+        case .screen: text = "iOS couldn’t attach the shared display."
+        case .stream: text = "iOS couldn’t start the sharing stream."
+        }
+        return "\(text) (\(code)) Try again."
+    }
+}
+
 #if !targetEnvironment(simulator)
 import CoreImage
 import ImageIO
@@ -23,6 +41,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     private var audioAt = 0.0
     private var peak: Float = 0
     private var changed: (@Sendable () -> Void)?
+    private var firstTracks: AsyncStream<Void>.Continuation?
     private var shown: ScreenPose?
     /// Sizes and turns only.
     private var detail: String?
@@ -36,16 +55,18 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     // Only accessed on videoQueue. A trailing render preserves the last
     // visual change in a burst even if the display goes completely idle.
     private var pending: (CVPixelBuffer, TimeInterval, Shape)?
-    /// The newest frame, kept on a phone that folds. The fold may be noticed
-    /// after it arrived, and a still screen sends no other.
-    private var newest: (CVPixelBuffer, Shape)?
+    /// A still screen may send no second frame after a fold or the first
+    /// paired display reading. Keep the original sample time on iPad.
+    private var newest: (CVPixelBuffer, TimeInterval, Shape)?
+    private let awaitingPanel: Bool
     private var scheduled = false
     private var nextRender = 0.0
     private let renderer = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
     private let space = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    init(pose: ScreenPose?, pcm: @escaping (Data) -> Void, fail: @escaping (String?, String?) -> Void) {
+    init(pose: ScreenPose?, awaitingPanel: Bool, pcm: @escaping (Data) -> Void, fail: @escaping (String?, String?) -> Void) {
         shown = pose
+        self.awaitingPanel = awaitingPanel
         sink = pcm
         self.fail = fail
         super.init()
@@ -55,8 +76,9 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     func follow(_ pose: ScreenPose) {
         lock.withLock { shown = pose; current = nil; videoAt = 0 }
         videoQueue.async { [self] in
-            guard let (pixels, shape) = newest else { return }
-            pending = (pixels, now, shape)
+            guard let (pixels, time, shape) = newest else { return }
+            if !pose.folds { newest = nil }
+            pending = (pixels, pose.folds ? now : time, shape)
             render()
         }
     }
@@ -71,11 +93,37 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     /// Called on the capture queue after each new frame.
     func watch(_ change: @escaping @Sendable () -> Void) { lock.withLock { changed = change } }
 
+    /// Either track can arrive before startCapture returns. Subscribe and
+    /// test under the same lock, including when a frame was just invalidated.
+    func waitForTracks() async throws -> Bool {
+        let (events, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        defer {
+            lock.withLock { firstTracks = nil }
+            signal.finish()
+        }
+        let started = lock.withLock {
+            guard sink != nil else { return false }
+            firstTracks = signal
+            if current != nil && audioAt > 0 { signal.yield(()) }
+            return true
+        }
+        guard started else { return false }
+        for await _ in events {
+            try Task.checkCancellation()
+            if lock.withLock({ current != nil && audioAt > 0 }) { return true }
+        }
+        try Task.checkCancellation()
+        // On stream failure, let the callback end capture with its diagnostic.
+        return false
+    }
+
     @discardableResult func invalidate() -> Bool {
         lock.withLock {
             guard sink != nil else { return false }
             sink = nil
             changed = nil
+            firstTracks?.finish()
+            firstTracks = nil
             current = nil
             videoAt = 0
             audioAt = 0
@@ -108,6 +156,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
                     let destination = lock.withLock { () -> ((Data) -> Void)? in
                         guard let sink else { return nil }
                         audioAt = now
+                        if current != nil { firstTracks?.yield(()) }
                         peak = max(volume, peak * 0.86)
                         return sink
                     }
@@ -145,8 +194,9 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
             return
         }
         let shape = Self.shape(info, orientation: orientation)
-        if pose?.folds == true { newest = (pixels, shape) }
         let t = now
+        let panel = pose
+        if panel?.folds == true || (awaitingPanel && panel == nil) { newest = (pixels, t, shape) }
         pending = (pixels, t, shape)
         guard !scheduled else { return }
         if t >= nextRender {
@@ -223,8 +273,10 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
                 return
             }
         } else {
-            // Without a panel reading only an unturned iPhone is unambiguous.
-            guard shape.marked == 0, image.extent.height > image.extent.width else {
+            // A background iPad call must prove both tracks before it can
+            // open the route to read the panel. This provisional frame is
+            // invalidated and remapped before service connection or input.
+            guard awaitingPanel || (shape.marked == 0 && image.extent.height > image.extent.width) else {
                 finish("Couldn’t confirm the display orientation. Start sharing again.")
                 return
             }
@@ -242,6 +294,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
             guard sink != nil, shown == display else { return nil }
             current = output
             videoAt = when
+            if audioAt > 0 { firstTracks?.yield(()) }
             return changed
         }
         change?()
@@ -251,6 +304,12 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
 /// One instance per deliberate press of Start. Stopping never reopens the
 /// picker or switches to the hardware mic outside the system sharing session.
 @MainActor final class PhoneCapture: NSObject, SCContentSharingPickerObserver {
+    var onApproval: (() throws -> Void)?
+    private(set) var failure: (CaptureStep, Int)?
+    private(set) var systemSpeech = false
+    private var approved: SCContentFilter?
+    private let selection = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    var onPicker: (() -> Void)?
     var onReady: (() -> Void)?
     var onEnd: ((String?) -> Void)?
     var latestFrame: CGImage? { media?.latestFrame }
@@ -263,7 +322,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         return CGSize(width: image.width, height: image.height)
     }
 
-    private enum Stage { case idle, permission, picker, starting, live, ended }
+    private enum Stage { case idle, permission, picker, approved, starting, live, ended }
     private var stage: Stage = .idle
     private let pcm: (Data) -> Void
     private let picker = SCContentSharingPicker.shared
@@ -296,18 +355,48 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         return picture + (streamError.map { " · " + $0 } ?? "")
     }
 
+    /// A control press can activate output before the system picker takes
+    /// focus. This category cannot record. Only the approved SCStream below
+    /// may provide microphone samples.
+    func prepareControlPlayback(_ startPlayer: () -> Bool) -> Bool {
+        let app = UIApplication.shared
+        guard stage == .idle, onApproval != nil, Self.audioOwner == nil,
+              !Task.isCancelled, app.applicationState == .background,
+              app.isProtectedDataAvailable else { return false }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+        } catch { return false }
+        guard startPlayer() else {
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            return false
+        }
+        Self.audioOwner = self
+        return true
+    }
+
     func present() {
         guard stage == .idle else { return }
         stage = .permission
+        let fromControl = onApproval != nil
         Task { @MainActor [weak self] in
-            let granted = await AVAudioApplication.requestRecordPermission()
+            let granted: Bool
+            if fromControl {
+                // Never prompt for first-use microphone access from the background.
+                granted = AVAudioApplication.shared.recordPermission == .granted
+            } else {
+                granted = await AVAudioApplication.requestRecordPermission()
+            }
             guard let self, stage == .permission else { return }
             guard granted else {
                 let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Mobile Dive"
                 end("Allow Microphone in Settings → Apps → \(name).")
                 return
             }
-            guard UIApplication.shared.applicationState != .background else {
+            let app = UIApplication.shared
+            guard app.isProtectedDataAvailable,
+                  (app.applicationState == .background) == fromControl else {
                 end("Return to the app to start sharing.")
                 return
             }
@@ -320,12 +409,13 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
             picker.defaultConfiguration = settings
             picker.isActive = true
             picker.present(using: .display)
+            onPicker?()
         }
     }
 
     nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
         Task { @MainActor [weak self] in
-            if self?.stage == .picker { self?.end(nil) }
+            if self?.stage == .picker || self?.stage == .approved { self?.end(nil) }
         }
     }
     nonisolated func contentSharingPickerStartDidFailWithError(_ error: Error) {
@@ -338,19 +428,60 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
             guard filter.style == .display else { end("Choose Share Entire Screen to control other apps."); return }
             guard filter.isMicrophoneEnabled else { end("Turn on Microphone in the sharing panel and try again."); return }
             guard stage == .picker else { return }
+            guard UIApplication.shared.isProtectedDataAvailable else { end(nil); return }
+            if onApproval != nil {
+                // Hand the selection back to the task performing the intent.
+                approved = filter
+                stage = .approved
+                selection.continuation.yield(())
+                return
+            }
             stage = .starting
             await start(filter)
         }
     }
 
-    private func start(_ filter: SCContentFilter) async {
+    func startApprovedCapture() async {
+        for await _ in selection.stream { break }
+        guard stage == .approved, let filter = approved, let onApproval else { return }
+        approved = nil
+        let app = UIApplication.shared
+        guard !Task.isCancelled, app.applicationState == .background, app.isProtectedDataAvailable,
+              filter.style == .display, filter.isMicrophoneEnabled else { end(nil); return }
+        do { try onApproval() }
+        catch {
+            end("Allow Live Activities for Mobile Dive to start a call from Control Center.")
+            return
+        }
+        stage = .starting
+        await start(filter)
+    }
+
+    private func configureAudio(_ step: inout CaptureStep) throws {
+        guard Self.audioOwner !== self else { return }
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .default,
+                                options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP])
+        step = .activate
         do {
-            let session = AVAudioSession.sharedInstance()
-            // Music and videos keep playing, and starting one doesn't end the call.
-            try session.setCategory(.playAndRecord, mode: .default,
-                                    options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP])
             try session.setActive(true)
             Self.audioOwner = self
+        } catch let error as NSError where onApproval != nil &&
+                error.domain == NSOSStatusErrorDomain &&
+                error.code == Int(AVAudioSession.ErrorCode.cannotStartPlaying.rawValue) {
+            systemSpeech = true
+        }
+    }
+
+    private func start(_ filter: SCContentFilter) async {
+        var step = CaptureStep.category
+        do {
+            try configureAudio(&step)
+            if onApproval != nil {
+                let app = UIApplication.shared
+                guard !Task.isCancelled, stage == .starting, app.applicationState == .background,
+                      app.isProtectedDataAvailable, filter.isMicrophoneEnabled else { end(nil); return }
+            }
             observeInterruptions()
             let config = SCStreamConfiguration()
             config.capturesAudio = false
@@ -367,7 +498,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
                 config.width = Int(size.width)
                 config.height = Int(size.height)
             }
-            let output = PhoneMedia(pose: pose, pcm: pcm) { [weak self] message, diagnostic in
+            let output = PhoneMedia(pose: pose, awaitingPanel: onApproval != nil && FlightDevice.isPad, pcm: pcm) { [weak self] message, diagnostic in
                 Task { @MainActor in
                     guard let self, self.stage != .ended else { return }
                     self.streamError = diagnostic
@@ -377,7 +508,9 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
             let stream = SCStream(filter: filter, configuration: config, delegate: output)
             media = output
             capture = stream
+            step = .microphone
             try stream.addStreamOutput(output, type: .microphone, sampleHandlerQueue: output.audioQueue)
+            step = .screen
             try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: output.videoQueue)
             let start = ProcessInfo.processInfo.systemUptime
             watchdog = Task { @MainActor [weak self] in
@@ -405,7 +538,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
                     if stage == .live {
                         switch microphone.step(at: now, lastAudio: lastAudioAt) {
                         case .fine: break
-                        case .reclaim: Self.reclaim()
+                        case .reclaim: if !systemSpeech { Self.reclaim() }
                         case .lost:
                             end("Another app kept the microphone, so the call ended. Start again when it’s free.")
                             return
@@ -416,18 +549,25 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
                     }
                 }
             }
+            step = .stream
             try await stream.startCapture()
             guard stage == .starting else { try? await stream.stopCapture(); return }
             while stage == .starting {
-                if latestFrame != nil && lastAudioAt > 0 {
-                    stage = .live
-                    onReady?()
-                    return
-                }
-                try await Task.sleep(for: .milliseconds(40))
+                guard try await output.waitForTracks() else { return }
+                try Task.checkCancellation()
+                guard stage == .starting, UIApplication.shared.isProtectedDataAvailable else { end(nil); return }
+                guard latestFrame != nil, lastAudioAt > 0 else { continue }
+                stage = .live
+                onReady?()
+                return
             }
+        } catch is CancellationError {
+            end(nil)
         } catch {
-            if stage != .ended { end("Couldn’t start sharing. Check your microphone and try again.") }
+            guard stage != .ended else { return }
+            let code = (error as NSError).code
+            failure = (step, code)
+            end(step.message(code))
         }
     }
 
@@ -441,7 +581,9 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         notices.append(center.addObserver(forName: AVAudioSession.didBecomeInactiveNotification,
                                            object: nil, queue: .main) { [weak self] _ in
             // The watchdog keeps trying. A phone call can last, so it gives up.
-            Task { @MainActor in if self?.stage != .ended { Self.reclaim() } }
+            Task { @MainActor in
+                if let self, Self.audioOwner === self, self.stage != .ended { Self.reclaim() }
+            }
         })
         notices.append(center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
                                            object: nil, queue: .main) { [weak self] _ in
@@ -459,6 +601,10 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     private func terminate() {
         guard stage != .ended else { return }
         stage = .ended
+        selection.continuation.finish()
+        approved = nil
+        onPicker = nil
+        onApproval = nil
         onEnd = nil
         onReady = nil
         lastFrame = media?.note
@@ -491,6 +637,12 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
 }
 #else
 @MainActor final class PhoneCapture: NSObject {
+    var onPicker: (() -> Void)?
+    var onApproval: (() throws -> Void)?
+    let failure: (CaptureStep, Int)? = nil
+    let systemSpeech = false
+    func prepareControlPlayback(_ startPlayer: () -> Bool) -> Bool { false }
+    func startApprovedCapture() async {}
     var onReady: (() -> Void)?
     var onEnd: ((String?) -> Void)?
     let latestFrame: CGImage? = nil

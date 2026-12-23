@@ -22,6 +22,8 @@
 
 To start with one press, choose **Mobile Dive → Start a Call** as the Shortcut in Settings → Action Button. Press it again to end the call.
 
+To start without leaving your app, open Control Center, tap **+ → Add a Control** and choose **Mobile Dive** ([how it works](Docs/ControlCenter.md)).
+
 **OpenAI receives the shared display, including notifications, and your voice.** Calls use your Skydive allowance. Stay present, supervise actions and stop before opening anything sensitive. [Privacy](https://mobile-dive.web.app/privacy) · [Security](SECURITY.md)
 
 **Without a ChatGPT plan** (experimental), tap **Use OpenRouter instead** and pick your own models under Settings → Your AI. ElevenLabs then hears you, and the maker of your model sees the screen while it works. You pay OpenRouter for what you use.

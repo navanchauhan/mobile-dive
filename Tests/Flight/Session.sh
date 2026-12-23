@@ -11,6 +11,10 @@ trap 'rm -rf "$work"' EXIT
  sed -n '/^    func changeView(/,/^    }$/p; /^    func fence()/,/^    }$/p; /^    func say(/,/^    }$/p; /^    func answer(/,/^    }$/p; /^    private func consent(/,/^    }$/p; /^    private func parting()/,/^    }$/p; /^    private func post(/,/^    }$/p; /^    private func handle(/,/^    }$/p' iOS/App/PhoneSession.swift | sed 's/events?\.asking()/peek.asking()/'
  sed -n '/^    private func deliver(/,/^    }$/p' iOS/App/FlightLive.swift | sed 's/private func deliver/func deliver/'
  echo '}'
+ sed -n '/^private final class LiveEvents:/,/^}$/p' iOS/App/PhoneSession.swift
+ sed '$d' Tests/Flight/StartupSignals.swift
+ sed -n '/^    func waitForTracks()/,/^    }$/p; /^    @discardableResult func invalidate()/,/^    }$/p' iOS/App/Capture.swift
+ echo '}'
 } > "$work/Session.swift"
 {
  sed '$d' Tests/Flight/Resume.swift
@@ -20,12 +24,17 @@ trap 'rm -rf "$work"' EXIT
 {
  cat Tests/Flight/Return.swift
  echo 'private extension Probe {'
- for method in resumeTask openTask tryResume dial allow choose reply requireSelection goBack dropped connected home ready mediaReady adopt; do
-   sed -n "/^    .*func $method(/,/^    }$/p" iOS/App/FlightLive.swift | sed 's/any PhoneCall/PhoneCall/g'
+ for method in resumeTask openTask tryResume dial allow choose reply requireSelection goBack dropped connected home activate checkControlTask checkControl sampleFront controlFront ready mediaReady adopt; do
+   sed -n "/^    .*func $method(/,/^    }$/p" iOS/App/FlightLive.swift | sed 's/any PhoneCall/PhoneCall/g; s/driver:FlightDriver/driver:Driver/g'
  done
  echo '}'
 } > "$work/Return.swift"
-swiftc -swift-version 5 -parse-as-library iOS/App/{ReturnPlace,LaunchName,Channel,TaskMemory,TaskHistory,ScreenPose,ScreenPatch,ControlRecovery,Brain,SessionNotices,ScreenFrame,TypingLayout,FlightPolicy,FlightOpening,FlightFault,OwnerAsk,ScreenScope,PilotAction}.swift Tests/Flight/Continuity.swift "$work/Resume.swift" "$work/Return.swift" "$work/Session.swift" -o "$work/check"
+{
+ sed '$d' Tests/Flight/Listener.swift
+ sed -n '/^    func connect(account:/,/^    }$/p' iOS/App/RouterCall.swift
+ echo '}'
+} > "$work/Listener.swift"
+swiftc -swift-version 5 -parse-as-library iOS/App/{StartGate,ReturnPlace,LaunchName,Channel,TaskMemory,TaskHistory,ScreenPose,ScreenPatch,ControlRecovery,Brain,SessionNotices,ScreenFrame,TypingLayout,FlightPolicy,FlightOpening,FlightFault,OwnerAsk,ScreenScope,PilotAction}.swift Tests/Flight/Continuity.swift "$work/Resume.swift" "$work/Listener.swift" "$work/Return.swift" "$work/Session.swift" -o "$work/check"
 "$work/check"
 swiftc -swift-version 5 -parse-as-library iOS/App/{Brain,SessionNotices}.swift Tests/Flight/Notices.swift -o "$work/notices"
 "$work/notices"

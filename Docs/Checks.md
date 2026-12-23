@@ -156,3 +156,9 @@ Calls used to end after ten minutes. Offline, the app's own code now ends a call
 The key maps come from Unicode CLDR and describe older OS X keyboards. `Tools/keyboard-check.swift` ran each one through the layout files in the iOS 27.2 simulator. 89 of 134 matched completely. 19 differed on more than a tenth of their keys and were left out, among them Estonian, Lithuanian, Macedonian and Urdu. The other 26 lost only the keys that differ. Not checked: typing on a real iPhone with another keyboard, keys that sit differently on ISO keyboards such as `<` and `^`, and whether the on-screen keyboard shows during a call.
 
 Offline tests cover a click after a rejected pointer move, one retry of the app list, a 333 ms burst from the microphone and the reason iOS gives when sharing ends. None of these was tried in a call.
+
+## 1.0 (29) Control Center
+
+The author of this change tried it on an iPhone with iOS 27.3: a call started from Control Center over Calculator, a tap, a spoken reply and the end of the call from the button. Canceling the panel, ending from iOS’s sharing indicator and MD-32 with VPN replacement turned off worked as well.
+
+Offline tests cover the state of the button, a quick restart, Keychain failures, the wait for a stable app in front, late and early screen and microphone samples, and that a background start never searches ports or changes the network. The start of every call changed with it: the route, the first samples and the channel are awaited by event instead of polled.

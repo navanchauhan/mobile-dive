@@ -263,6 +263,22 @@ import XCTest
         button(app,"flight.connect")
         XCTAssertFalse(app.buttons["flight.start"].exists)
     }
+    func testControlSettings() {
+        let app = open("--test-paired", "--test-signed-in", "-flight.edition", "Night")
+        defer { app.terminate() }
+        button(app, "flight.settings").tap()
+        revealSettingsRow(app, "flight.control")
+        let row = button(app, "flight.control")
+        XCTAssertTrue(row.label.contains("Control Center"))
+        XCTAssertGreaterThanOrEqual(row.frame.height, 43.99)
+        row.tap()
+        let steps = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Share Entire Screen with the microphone on'")).firstMatch
+        XCTAssertTrue(steps.waitForExistence(timeout: 6))
+        capture(app, "control-settings")
+        row.tap()
+        visible(app, "Replace another VPN")
+        XCTAssertFalse(app.buttons["flight.stop"].exists)
+    }
     func testKeyboardChoice() {
         let app = open("--test-paired", "--test-signed-in", "-flight.edition", "Night")
         defer { app.terminate() }
@@ -305,7 +321,8 @@ import XCTest
         app.navigationBars["Sees and taps"].buttons.firstMatch.tap()
         button(app, "ai.advanced").tap()
         button(app, "ai.model.test").tap()
-        visible(app, "Hit the target in 1.2 s.")
+        let elapsed = 1.2.formatted(.number.precision(.fractionLength(1)))
+        visible(app, "Hit the target in \(elapsed) s.")
         capture(app, "ai-advanced")
         // Half a sentence of JSON is left out rather than sent.
         let json = app.descendants(matching: .any)["ai.json"].firstMatch

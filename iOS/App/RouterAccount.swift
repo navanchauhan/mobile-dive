@@ -7,6 +7,7 @@ import Security
 enum RouterVault {
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrAccessGroup as String: PrivateKeychain.group,
          kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "MobileDive") + ".openrouter",
          kSecAttrAccount as String: "key"]
     }

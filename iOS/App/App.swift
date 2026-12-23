@@ -17,8 +17,8 @@ import SwiftUI
 }
 
 @main struct FlightApp: App {
-    @StateObject private var check = FlightModel()
-    @StateObject private var live = FlightLive()
+    @StateObject private var check = ControlHost.setup
+    @StateObject private var live = ControlHost.live
     @ViewBuilder private var root: some View {
         #if DEBUG
         if let kind = SelfCheck.requested { SelfCheckView(kind: kind, model: check, live: live) }
@@ -32,6 +32,9 @@ import SwiftUI
             root
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) {
                     _ in live.foreground()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                    live.controls.publish()
                 }
                 .onReceive(
                     NotificationCenter.default.publisher(

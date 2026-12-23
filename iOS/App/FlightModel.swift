@@ -3,8 +3,15 @@ import SwiftUI
 import Security
 import UIKit
 
+// Scope reads, updates and deletes as well as new items. Without a group
+// a query can match other accessible groups, including the button's.
+enum PrivateKeychain {
+    static let group = Bundle.main.object(forInfoDictionaryKey: "DivePrivateGroup") as? String ?? ""
+}
+
 enum PairStore {
     static let query:[String:Any]=[kSecClass as String:kSecClassGenericPassword,
+        kSecAttrAccessGroup as String:PrivateKeychain.group,
         kSecAttrService as String:"local.divelab.diveflight.pairing",
         kSecAttrAccount as String:"local",kSecAttrSynchronizable as String:false]
     static var present:Bool { SecItemCopyMatching(query as CFDictionary,nil)==errSecSuccess }

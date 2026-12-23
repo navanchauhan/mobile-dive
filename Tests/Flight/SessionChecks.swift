@@ -19,6 +19,8 @@ import CoreText
         return context.makeImage()!
     }
     static func main() async throws {
+        try await checkStartupSignals()
+        try await checkListenerGate()
         var recovery=ControlRecovery()
         precondition(recovery.step(at:2,lastValid:0) == .poll && !recovery.paused)
         // A slow lookup alone never pauses input. Replacing the connection does.

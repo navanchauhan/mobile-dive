@@ -9,6 +9,7 @@ private struct App { var applicationState=State.active, isProtectedDataAvailable
 private struct Ask { let id=UUID() }
 private enum FlightDevice { static let isPad=true }
 private final class Capture {
+    var size=CGSize(width:1068,height:1536)
     var latestFrame:CGImage?, lastFrameAt=100.0, lastAudioAt=100.0
     var pose:ScreenPose?=ScreenPose(id:1,width:1640,height:2360,turn:0,screens:1)
 }
@@ -27,6 +28,9 @@ private final class Capture {
     func issueHomeFromFlight(before:Double,stranger:Int32?) async ->Sent {
         actions.append(.home);transition?();return .sent
     }
+    var sample:(()->Void)?
+    func readPose() async ->ScreenPose? {pose}
+    func current(budget:UInt32) async ->FlightScene? {sample?();return await current()}
     func current() async ->FlightScene? {FlightScene(ok:true,pid:top)}
 }
 @MainActor private class PhoneCall {
@@ -57,12 +61,17 @@ private final class Stub {
     func interrupt(){}
     func issue(_ s:String){}
     func restored(){}
+    func connected(){}
     func stop(){}
 }
 
 @MainActor private final class Probe {
+    var frontGate=ControlFrontGate(),frontWatch:Task<Void,Never>?
     var driver:Driver?=Driver(),capture:Capture?=Capture(),session:PhoneCall?,call:Task<Void,Never>?
     let account=0, desk=Stub(), microphone=Stub(), recovery=Stub(), notices=Stub(),voice=Stub()
+    struct Tunnel {var connected=true}
+    var tunnel:Tunnel?=Tunnel()
+    let activity=Stub()
     var link:Stub?=Stub(),book:TaskBook?,resumeGate=ResumeGate(),needsInstruction=false
     var lastApp=ReturnPlace(),lastAnswer:String?,phase=Phase.live,app=App(),ask:Ask?,ticket=UUID(),status=""
     var rejoins=0,switches=0,recoveryCount=0,revision:UInt64=1,pid:Int32=0,stranger:Int32?,stuck=false
@@ -111,6 +120,41 @@ private final class Stub {
         precondition(lastApp.target(at:now)==nil)
         front(42)
         precondition(lastApp.target(at:now)?.pid==42)
+    }
+    func controlCall()async throws {
+        phase = .connecting
+        app.applicationState = .background
+        driver?.top=42
+        driver?.sample={ [unowned self] in self.now+=0.15 }
+        func refused()async {
+            do {try await connected(ticket,fromControl:true);fatalError("unsafe control start")}
+            catch {precondition(!session!.armed && driver!.actions.isEmpty)}
+        }
+        capture?.lastAudioAt=0
+        await refused()
+        capture?.lastAudioAt=now
+        tunnel?.connected=false
+        await refused()
+        tunnel?.connected=true
+        driver?.pose=nil
+        await refused()
+        let turned=ScreenPose(id:1,width:1640,height:2360,turn:3,screens:1)
+        driver?.pose=turned
+        await refused() // changed while signaling
+        capture?.pose=turned
+        await refused() // frame still portrait
+        capture?.size=CGSize(width:1536,height:1068)
+        try openTask()
+        try await connected(ticket,fromControl:true)
+        precondition(pid==42 && session!.armed && phase == .live)
+        await expect([])
+        try book!.begin(.tap(0.4,0.4))
+        try book!.interrupt(.disconnected)
+        phase = .idle
+        do {try checkControlTask();fatalError("lost receipt overwritten")} catch let fault as FlightFault {
+            precondition(fault.message.contains("Task memory"))
+        }
+        print("Passed control startup: missing audio, route loss, missing/changed pose, wrong frame, landscape activation without Home and unresolved receipt")
     }
     func run()async throws {
         try openTask()
@@ -228,6 +272,8 @@ private final class Stub {
         defer {try? FileManager.default.removeItem(at:dir)}
         let store=TaskStore(directory:dir)
         for mix in [false,true] {
+            let control=Probe(store,fixture,mix:mix)
+            try await control.controlCall()
             let live=Probe(store,fixture,mix:mix)
             try await live.run()
             let restored=Probe(store,fixture,mix:mix)
