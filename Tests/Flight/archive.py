@@ -23,6 +23,13 @@ def verify(b,identifier):
                        or path.suffix in ('.trustcache', '.cryptex_info', '.root_hash')
                        for path in b.rglob('*'))
         if b == root:
+            if int(i['CFBundleVersion']) >= 33:
+                assert i.get('UIUserInterfaceStyle', 'Automatic') == 'Automatic'
+                fonts = {'AbrilFatface-Regular.ttf', 'EBGaramond.ttf', 'EBGaramond-Italic.ttf',
+                         'Carlito-Regular.ttf', 'Carlito-Bold.ttf'}
+                assert set(i['UIAppFonts']) == fonts
+                for asset in fonts | {'abrilfatface-OFL.txt', 'ebgaramond-OFL.txt', 'carlito-OFL.txt'}:
+                    assert (b/asset).read_bytes() == (Path(__file__).resolve().parents[2]/'iOS/App/Fonts'/asset).read_bytes()
             if int(i['CFBundleVersion']) >= 30:
                 assert i['ITSAppUsesNonExemptEncryption'] is False
             assert i['UIRequiresFullScreen']

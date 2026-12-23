@@ -3,7 +3,6 @@ import SwiftUI
 @MainActor enum FlightDevice {
     static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     static var name: String { isPad ? "iPad" : "iPhone" }
-    static var icon: String { isPad ? "ipad" : "iphone" }
 
     // Keep diagnostic codes and catalogue titles stable for reports and the guide.
     static func wording(_ text: String) -> String {
@@ -87,7 +86,7 @@ struct FlightView: View {
                             model.title.isEmpty
                                 ? (model.paired ? "Ready for a tap" : "Pair this \(FlightDevice.name)") : model.title
                         )
-                        .font(.title.bold()).tracking(-0.75)
+                        .font(Book.heading)
                         .accessibilityAddTraits(.isHeader)
                         Text(
                             model.info.isEmpty
@@ -95,7 +94,7 @@ struct FlightView: View {
                                     ? "Keep your hands off the blue target. Mobile Dive will tap it for you."
                                     : "Pair this \(FlightDevice.name) to try one tap here.") : model.info
                         )
-                        .font(.body).foregroundStyle(FlightPalette.detail).lineSpacing(2)
+                        .font(Book.body).foregroundStyle(FlightPalette.detail).lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                     }.frame(maxWidth: 350).frame(maxWidth: .infinity).padding(.vertical, 10)
                 }
@@ -105,20 +104,10 @@ struct FlightView: View {
                 // All animation is below the target. Its bounds must be identical
                 // between issuing the tap and receiving the UIKit event.
                 ZStack {
-                    Circle().fill(.white.opacity(0.69))
-                        .overlay(Circle().stroke(.white, lineWidth: 1.5))
-                    Circle().fill(
-                        LinearGradient(
-                            colors: model.hit
-                                ? [Color(red: 0.0, green: 0.75, blue: 0.67), FlightPalette.sea]
-                                : [Color(red: 0.12, green: 0.67, blue: 1), FlightPalette.action],
-                            startPoint: .topLeading, endPoint: .bottomTrailing)
-                    )
-                    .shadow(color: FlightPalette.action.opacity(0.24), radius: 14, y: 7)
-                    .padding(model.armed ? 9 : 16)
-                    Image(systemName: model.hit ? "checkmark" : "hand.tap")
-                        .font(.system(size: diameter * 0.31, weight: .medium))
-                        .foregroundStyle(.white)
+                    Circle().strokeBorder(FlightPalette.action, lineWidth: 1)
+                    Circle().fill(FlightPalette.action).padding(model.armed ? 9 : 16)
+                    Text(model.hit ? "Verified" : "Target").font(Book.control)
+                        .foregroundStyle(FlightPalette.paper)
                 }
                 .animation(reduced ? nil : .smooth(duration: 0.24), value: model.hit)
                 .allowsHitTesting(false).accessibilityHidden(true).frame(width: diameter, height: diameter)
@@ -140,7 +129,7 @@ struct FlightView: View {
                                         ? "Stay on trusted Wi-Fi. This test uses a local VPN and may disconnect another VPN."
                                         : "Approve in iOS Settings. The pairing stays on this \(FlightDevice.name)."
                                 )
-                                .font(.footnote).foregroundStyle(FlightPalette.detail).lineSpacing(2)
+                                .font(Book.note).foregroundStyle(FlightPalette.detail).lineSpacing(2)
                                 .fixedSize(horizontal: false, vertical: true)
                             }
                         }.padding(.top, fault == nil ? 16 : 8).padding(.bottom, fault == nil ? 16 : 4)
@@ -156,7 +145,7 @@ struct FlightView: View {
             .frame(width: space.size.width, height: space.size.height)
         }
         .multilineTextAlignment(.center).foregroundStyle(FlightPalette.ink)
-        .background { FlightSky() }.tint(FlightPalette.action)
+        .background(FlightPalette.paper.ignoresSafeArea()).tint(FlightPalette.action)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             model.leaving()
         }

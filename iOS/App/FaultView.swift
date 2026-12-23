@@ -14,7 +14,7 @@ struct FaultSteps: View {
                             .foregroundStyle(FlightPalette.action)
                             .frame(minWidth: 12, alignment: .trailing)
                             .accessibilityHidden(true)
-                        Text(step).font(.subheadline).foregroundStyle(FlightPalette.ink)
+                        Text(step).font(Book.note).foregroundStyle(FlightPalette.ink)
                             .lineSpacing(2).multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -24,7 +24,6 @@ struct FaultSteps: View {
                 }
             }
             .padding(.horizontal, 18).padding(.vertical, 17)
-            .flightCard()
             .frame(maxWidth: 380)
             .accessibilityIdentifier("flight.fault.steps")
         }
@@ -59,14 +58,14 @@ struct FaultSheet: View {
     var body: some View {
         FlightPage(title: "\(fault.label)", id: "flight.fault.done", close: { dismiss() }) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(FlightDevice.wording(fault.title)).font(.title2.weight(.bold)).tracking(-0.6).accessibilityAddTraits(.isHeader)
-                Text(FlightDevice.wording(fault.message)).font(.body).foregroundStyle(FlightPalette.detail).lineSpacing(2)
+                Text(FlightDevice.wording(fault.title)).font(Book.heading).accessibilityAddTraits(.isHeader)
+                Text(FlightDevice.wording(fault.message)).font(Book.body).foregroundStyle(FlightPalette.detail).lineSpacing(2)
             }
             .padding(.horizontal, 6)
             FlightSection {
                 Link(destination: fault.link) {
-                    FlightRow(title: "How to fix \(fault.label)", note: "Open the troubleshooting guide", icon: "book.fill", hue: .sky) {
-                        RowArrow(leaves: true)
+                    FlightRow(title: "How to fix \(fault.label)", note: "Open the troubleshooting guide") {
+                        RowAction(leaves: true)
                     }
                 }
                 .buttonStyle(RowButton()).accessibilityIdentifier("flight.fault.guide")
@@ -86,16 +85,11 @@ struct FaultSheet: View {
                     UIPasteboard.general.string = report
                     copied = true
                 } label: {
-                    let symbol = copied ? "checkmark" : "doc.on.doc"
-                    ViewThatFits(in: .horizontal) {
-                        Label(copied ? "Copied" : "Copy report", systemImage: symbol)
-                        Label(copied ? "Copied" : "Copy", systemImage: symbol)
-                    }
-                    .lineLimit(1)
+                    Text(copied ? "Copied" : "Copy report")
                 }
                 .buttonStyle(FlightButton())
                 .accessibilityLabel(copied ? "Copied" : "Copy report").accessibilityIdentifier("flight.fault.copy")
-                ShareLink(item: report) { Label("Share", systemImage: "square.and.arrow.up").lineLimit(1) }
+                ShareLink(item: report) { Text("Share") }
                     .buttonStyle(FlightButton(.quiet)).accessibilityIdentifier("flight.fault.share")
             }
             .padding(.horizontal, 18).padding(.vertical, 10)

@@ -29,67 +29,84 @@ struct SettingsPage: View {
     @Environment(\.scenePhase) private var scene
     @State private var microphone = AVAudioApplication.shared.recordPermission
     @State private var alerts: UNAuthorizationStatus?
+    @AppStorage(Edition.key) private var edition = Edition.system
     @State private var choosing = false
     @State private var mix = RouterSetup.saved
     /// iOS hasn't asked yet, or hasn't said.
     private var unknown: Bool { alerts == nil || alerts == .notDetermined }
 
+    private var editions: some View {
+        ForEach(Edition.allCases, id: \.self) { option in
+            Button { edition = option } label: {
+                Text(option.rawValue).underline(edition == option)
+                    .font(edition == option ? Book.control : Book.label)
+                    .foregroundStyle(edition == option ? FlightPalette.action : FlightPalette.detail)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(edition == option ? .isSelected : [])
+            .accessibilityIdentifier("appearance." + option.rawValue)
+        }
+    }
     var body: some View {
         FlightPage(title: "Settings", close: close) {
-            SettingsSummary(paired: paired, signedIn: signedIn, muted: microphone == .denied, brain: brain)
             FlightSection {
-                Status(title: "This \(FlightDevice.name)", icon: FlightDevice.icon, hue: .sky, state: paired ? "Paired" : "Pair", good: paired,
+                Status(title: "This \(FlightDevice.name)", state: paired ? "Paired" : "Pair", good: paired,
                     id: "settings.pair") { go(.pair) }
                 Button { choosing = true } label: {
-                    FlightRow(title: "Your AI", note: "\(brain.routed ? "Your own mix with \(mix.hands.name)" : "Skydive by OpenAI")", icon: "sparkles", hue: .lilac) { RowArrow() }
+                    FlightRow(title: "Your AI", note: "\(brain.routed ? "Your own mix with \(mix.hands.name)" : "Skydive by OpenAI")") { RowAction() }
                 }
                 .buttonStyle(RowButton()).accessibilityIdentifier("settings.brain")
-                Status(title: LocalizedStringKey(brain.account), icon: "person.fill", hue: .mint, state: signedIn ? "Connected" : "Connect", good: signedIn,
+                Status(title: LocalizedStringKey(brain.account), state: signedIn ? "Connected" : "Connect", good: signedIn,
                     id: "account") { go(canSignIn ? .signIn : paired ? .guide : .pair) }
-                Status(title: "Microphone", note: microphone == .undetermined ? "iOS asks when you start your first call" : nil,
-                    icon: "mic.fill", hue: .rose, state: microphone == .granted ? "On" : microphone == .denied ? "Turn on" : nil,
-                    good: microphone == .granted ? true : microphone == .denied ? false : nil, leaves: true, id: "settings.mic",
+                Status(title: "Microphone", note: microphone == .undetermined ? "iOS asks when you start your first call" : nil, state: microphone == .granted ? "On" : microphone == .denied ? "Turn on" : nil,
+                    good: microphone == .granted ? true : microphone == .denied ? false : nil, id: "settings.mic",
                     action: AppSettings.open)
                 Status(title: "Notifications", note: "So \(brain.name) can ask you things while you use other apps",
-                    icon: "bell.fill", hue: .lilac,
                     state: alerts == .authorized ? "On" : unknown ? nil : "Turn on",
-                    good: alerts == .authorized ? true : unknown ? nil : false, leaves: true, id: "notifications",
+                    good: alerts == .authorized ? true : unknown ? nil : false, id: "notifications",
                     action: AppSettings.notifications)
+            }
+            FlightSection(title: "Appearance") {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 24) { editions }.fixedSize()
+                    VStack(alignment: .leading) { editions }
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }
             SettingsVoice()
             if !FlightDevice.isPad {
                 FlightSection {
                     DisclosureGroup { Text(ActionButton.steps) } label: {
-                        FlightRow(title: "Action button", note: "Start a call with one press", icon: "button.programmable", hue: .sky)
+                        FlightRow(title: "Action button", note: "Start a call with one press")
                     }
                     .disclosureGroupStyle(FlightDisclosure()).accessibilityIdentifier("flight.action")
                 }
             }
             if paired {
-                FlightSection(title: "Something not working?",
+                FlightSection(title: "Connection and setup",
                     footer: "Checks use a local VPN that may disconnect another VPN. No screen sharing or call.") {
-                    Step(title: "Check connection", note: "See if this \(FlightDevice.name) can be controlled", icon: "antenna.radiowaves.left.and.right",
-                        hue: .sky, id: "check") { go(.check) }
-                    Step(title: "Test one tap", note: "Watch Mobile Dive tap a target", icon: "hand.tap.fill", hue: .lilac, id: "test") { go(.test) }
-                    Step(title: "Pair again", note: "If iOS stopped accepting this pairing", icon: "link", hue: .mint, id: "settings.repair") { go(.pair) }
-                    Step(title: "Setup guide", note: "Go through setup from the start", icon: "list.bullet", hue: .rose, id: "guide") { go(.guide) }
-                    Outside(title: "Fix a problem", note: "Look up a code such as MD-31", icon: "wrench.and.screwdriver.fill", hue: .sky,
+                    Step(title: "Check connection", note: "See if this \(FlightDevice.name) can be controlled", id: "check") { go(.check) }
+                    Step(title: "Test one tap", note: "Watch Mobile Dive tap a target", id: "test") { go(.test) }
+                    Step(title: "Pair again", note: "If iOS stopped accepting this pairing", id: "settings.repair") { go(.pair) }
+                    Step(title: "Setup guide", note: "Go through setup from the start", id: "guide") { go(.guide) }
+                    Outside(title: "Fix a problem", note: "Look up a code such as MD-31",
                         link: FlightFault.guide)
                 }
             } else {
-                FlightSection(title: "Something not working?") {
-                    Step(title: "Setup guide", note: "Go through setup from the start", icon: "list.bullet", hue: .rose, id: "guide") { go(.guide) }
-                    Outside(title: "Fix a problem", note: "Look up a code such as MD-31", icon: "wrench.and.screwdriver.fill", hue: .sky,
+                FlightSection(title: "Connection and setup") {
+                    Step(title: "Setup guide", note: "Go through setup from the start", id: "guide") { go(.guide) }
+                    Outside(title: "Fix a problem", note: "Look up a code such as MD-31",
                         link: FlightFault.guide)
                 }
             }
             SettingsPrivacy(paired: paired, signedIn: signedIn, brain: brain, forget: { go(.forget) }, signOut: signOut)
             FlightSection(title: "About") {
-                Outside(title: "GitHub", note: "PallavAg/mobile-dive", icon: "chevron.left.forwardslash.chevron.right", hue: .sky,
-                    link: URL(string: "https://github.com/PallavAg/mobile-dive")!)
-                Outside(title: "X", note: "@pallavmac", icon: "at", hue: .lilac, link: URL(string: "https://x.com/pallavmac")!)
+                Outside(title: "Source on GitHub", note: "navanchauhan/mobile-dive",
+                        link: URL(string: "https://github.com/navanchauhan/mobile-dive")!)
+                Text("Based on Mobile Dive by PallavAg. Apache License 2.0.")
+                    .font(Book.note).foregroundStyle(FlightPalette.detail).padding(.vertical, 12)
             }
-            Text("Mobile Dive \(Bundle.main.version)").font(.footnote).foregroundStyle(FlightPalette.detail)
+            Text("Mobile Dive \(Bundle.main.version)").font(Book.note).foregroundStyle(FlightPalette.detail)
                 .frame(maxWidth: .infinity).textSelection(.enabled)
         }
         .sheet(isPresented: $choosing, onDismiss: { mix = .saved }) {
@@ -103,53 +120,23 @@ struct SettingsPage: View {
     }
 }
 
-/// The one answer most people open this page for.
-private struct SettingsSummary: View {
-    let paired: Bool
-    let signedIn: Bool
-    let muted: Bool
-    let brain: Brain
-    private var words: (title: LocalizedStringKey, note: LocalizedStringKey) {
-        if !paired { return ("Set up this \(FlightDevice.name)", "Pair it on Wi-Fi, then connect \(brain.account).") }
-        if !signedIn { return ("Almost ready", "Connect \(brain.account) to start talking.") }
-        if muted { return ("\(brain.name) can’t hear you", "Turn on the microphone to start talking.") }
-        return ("Ready to go", "Start a call and say what you need.")
-    }
-    var body: some View {
-        HStack(spacing: 16) {
-            FlightCloud(symbol: paired && signedIn && !muted ? "checkmark" : nil, paused: true).frame(width: 74, height: 74)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(words.title).font(.title2.weight(.bold)).tracking(-0.6).accessibilityAddTraits(.isHeader)
-                Text(words.note).font(.subheadline).foregroundStyle(FlightPalette.detail)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 6).padding(.top, 4)
-    }
-}
-
 /// Something that is either in order or one tap from it.
 private struct Status: View {
     let title: LocalizedStringKey
     var note: LocalizedStringKey?
-    let icon: String
-    let hue: FlightHue
     let state: LocalizedStringKey?
     /// Nil while there is nothing to say yet.
     let good: Bool?
-    var leaves = false
     let id: String
     let action: () -> Void
 
     private var row: some View {
-        FlightRow(title: title, note: good == true ? nil : note, icon: icon, hue: hue) {
+        FlightRow(title: title, note: good == true ? nil : note) {
             if let state {
                 HStack(spacing: 6) {
-                    if good == true { Image(systemName: "checkmark.circle.fill").accessibilityHidden(true) }
                     Text(state)
-                    if good == false { RowArrow(leaves: leaves) }
                 }
-                .font(.subheadline.weight(.medium)).foregroundStyle(good == true ? FlightPalette.sea : FlightPalette.action)
+                .font(Book.label).foregroundStyle(good == true ? FlightPalette.action : FlightPalette.action)
             }
         }
     }
@@ -169,7 +156,7 @@ private struct SettingsVoice: View {
         FlightSection(title: "Voice") {
             SpeakSwitch()
             if speaks {
-                Switch(title: "Listen while speaking", note: "Talk over the answers any time", icon: "ear.fill", hue: .rose, on: $listens)
+                Switch(title: "Listen while speaking", note: "Talk over the answers any time", on: $listens)
             }
         }
     }
@@ -180,8 +167,7 @@ struct SpeakSwitch: View {
     @AppStorage(SpeechChoice.speaks) private var speaks = false
     private let voice = BetterVoice.shared
     var body: some View {
-        Switch(title: "Speak replies", note: speaks ? LocalizedStringKey(voice.note) : "Hear the answers",
-            icon: speaks ? "speaker.wave.2.fill" : "speaker.slash.fill", hue: .mint, on: $speaks)
+        Switch(title: "Speak replies", note: speaks ? LocalizedStringKey(voice.note) : "Read answers aloud", on: $speaks)
             .monospacedDigit()
             .accessibilityIdentifier("flight.speak")
             .task(id: speaks) { if speaks { voice.get() } }
@@ -191,12 +177,10 @@ struct SpeakSwitch: View {
 struct Switch: View {
     let title: LocalizedStringKey
     let note: LocalizedStringKey
-    let icon: String
-    let hue: FlightHue
     @Binding var on: Bool
     var body: some View {
-        FlightRow(title: title, note: note, icon: icon, hue: hue) {
-            Toggle(title, isOn: $on).labelsHidden().tint(FlightPalette.sea)
+        FlightRow(title: title, note: note) {
+            Toggle(title, isOn: $on).labelsHidden().tint(FlightPalette.action)
         }
     }
 }
@@ -204,13 +188,11 @@ struct Switch: View {
 private struct Step: View {
     let title: LocalizedStringKey
     let note: LocalizedStringKey
-    let icon: String
-    let hue: FlightHue
     let id: String
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            FlightRow(title: title, note: note, icon: icon, hue: hue) { RowArrow() }
+            FlightRow(title: title, note: note) { RowAction() }
         }
         .buttonStyle(RowButton()).accessibilityIdentifier("flight." + id)
     }
@@ -219,12 +201,10 @@ private struct Step: View {
 private struct Outside: View {
     let title: LocalizedStringKey
     var note: LocalizedStringKey?
-    let icon: String
-    let hue: FlightHue
     let link: URL
     var body: some View {
         Link(destination: link) {
-            FlightRow(title: title, note: note, icon: icon, hue: hue) { RowArrow(leaves: true) }
+            FlightRow(title: title, note: note) { RowAction(leaves: true) }
         }
         .buttonStyle(RowButton())
     }
@@ -243,11 +223,11 @@ private struct SettingsPrivacy: View {
             footer: brain.routed
                 ? "What your calls send and cost is under Your AI. Mobile Dive is an independent app."
                 : "Calls use your ChatGPT allowance. Mobile Dive is an independent app. Its experimental sign-in may appear as Codex.") {
-            Outside(title: "Privacy", note: "What is shared, and with whom", icon: "hand.raised.fill", hue: .lilac,
+            Outside(title: "Privacy", note: "What is shared, and with whom",
                 link: URL(string: "https://mobile-dive.web.app/privacy")!)
             if signedIn {
                 Button { leaving = true } label: {
-                    FlightRow(title: "Sign out of \(brain.account)", icon: "rectangle.portrait.and.arrow.right", hue: .rose)
+                    FlightRow(title: "Sign out of \(brain.account)")
                 }
                 .buttonStyle(RowButton()).accessibilityIdentifier("flight.logout")
                 .confirmationDialog("Sign out of Mobile Dive?", isPresented: $leaving, titleVisibility: .visible) {
@@ -256,7 +236,7 @@ private struct SettingsPrivacy: View {
             }
             if paired {
                 Button { removing = true } label: {
-                    FlightRow(title: "Remove pairing", icon: "trash.fill", hue: .rose)
+                    FlightRow(title: "Remove pairing")
                 }
                 .buttonStyle(RowButton()).accessibilityIdentifier("flight.forget")
                 .confirmationDialog("Remove the pairing and local VPN?", isPresented: $removing, titleVisibility: .visible) {

@@ -27,9 +27,13 @@ struct TaskPage: View {
             saved = true
         } catch { failed = true }
     }
+    private func field(_ label: LocalizedStringKey, _ value: Binding<String>) -> some View {
+        TextField(label, text: value, prompt: Text(label).foregroundColor(FlightPalette.detail))
+            .frame(minHeight: 44)
+    }
     var body: some View {
         NavigationStack {
-            Form {
+            List {
                 if failed {
                     Text("Memory is unavailable, expired or belongs to a different connection. Clear it to start over.")
                 } else {
@@ -47,41 +51,51 @@ struct TaskPage: View {
                                 }
                                 Text("Save your review first. Nothing will be retried automatically.")
                             }
-                        }
+                        }.listRowBackground(Color.clear)
                     }
                     Section {
-                        TextField("New instruction", text: $step)
+                        field("New instruction", $step)
                             .accessibilityIdentifier("task.next")
                         Button(task == nil ? "Start with notes" : "Resume with new instruction") { save(start: true) }
-                            .disabled(!canResume).accessibilityIdentifier("task.resume")
+                            .frame(minHeight: 44).disabled(!canResume).accessibilityIdentifier("task.resume")
                     } footer: {
-                        Text("Review the screen first. This starts a new call with normal sharing consent and sends your notes and instruction to \(model.brain.name). Past approvals never apply.")
-                        if task != nil { Text("After sharing, switch directly to the app you want to continue in.") }
-                    }
+                        Text("After you approve sharing, \(model.brain.name) receives your notes and new instruction. Previous approvals expire.").font(Book.note)
+                        if task != nil { Text(ResumeGate.selectionPrompt).font(Book.note) }
+                    }.listRowBackground(Color.clear)
                     Section {
-                        TextField("Original objective", text: $notes.original).accessibilityIdentifier("task.original")
-                        TextField("Current objective", text: $notes.current)
-                        TextField("Constraints", text: $notes.constraints)
-                        TextField("Corrections", text: $notes.corrections)
-                        TextField("Known facts", text: $notes.facts)
-                        TextField("Confirmed outcomes", text: $notes.completed)
-                        TextField("Still to do", text: $notes.remaining)
+                        field("Original objective", $notes.original).accessibilityIdentifier("task.original")
+                        field("Current objective", $notes.current)
+                        field("Constraints", $notes.constraints)
+                        field("Corrections", $notes.corrections)
+                        field("Known facts", $notes.facts)
+                        field("Confirmed outcomes", $notes.completed)
+                        field("Still to do", $notes.remaining)
                         if !notes.valid { Text("Remove sensitive text or shorten each note to 512 bytes.").foregroundStyle(.red) }
-                    } header: { Text("Your notes") } footer: {
+                    } header: { Text("Your notes").font(Book.heading).foregroundStyle(FlightPalette.action) } footer: {
                         Text("Keep secrets out. Only these notes and input counts and types are saved. Voice instructions need to be restated. Memory expires after 24 hours of inactivity. Starting from the main screen replaces this task.")
-                    }
+                    }.listRowBackground(Color.clear)
                 }
                 Button("Clear task memory", role: .destructive) { confirmClear = true }
-                    .accessibilityIdentifier("task.clear")
+                    .accessibilityIdentifier("task.clear").listRowBackground(Color.clear)
             }
+            .listStyle(.plain).scrollContentBackground(.hidden)
+            .background(FlightPalette.paper.ignoresSafeArea())
+            .textCase(nil).font(Book.label).foregroundStyle(FlightPalette.ink).tint(FlightPalette.action)
+            .toolbarBackground(FlightPalette.paper, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .autocorrectionDisabled().privacySensitive()
             .navigationTitle(saved ? "Task saved" : "Task memory").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close", action: close) }
+                ToolbarItem(placement: .principal) {
+                    Text(saved ? "Task saved" : "Task memory").font(Book.heading).accessibilityAddTraits(.isHeader)
+                }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", action: close).buttonStyle(FlightTextButton())
+                }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save(start: false) }.disabled(failed || !notes.valid)
-                        .accessibilityIdentifier("task.save")
-                }
+                        .buttonStyle(FlightTextButton()).accessibilityIdentifier("task.save")
+                }.sharedBackgroundVisibility(.hidden)
             }
             .confirmationDialog("Clear all notes and progress?", isPresented: $confirmClear) {
                 Button("Clear memory", role: .destructive) {

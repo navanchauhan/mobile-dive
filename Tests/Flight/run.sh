@@ -34,7 +34,7 @@ cp iOS/App/{App,TaskPage,TaskMemory,Channel,LaunchName,Brain,RouterSetup,RouterM
 cp iOS/App/{Voice*.swift,*.metal} "$d/App/"
 sed -n '/^enum SoloPhase /p' iOS/App/Consent.swift > "$d/App/Phase.swift"
 grep -q 'enum SoloPhase' "$d/App/Phase.swift"
-cp -R iOS/App/Assets.xcassets "$d/App/"
+cp -R iOS/App/Fonts iOS/App/Assets.xcassets "$d/App/"
 python3 - "$d" <<'PY'
 import sys,pathlib
 p=pathlib.Path(sys.argv[1])
@@ -61,6 +61,10 @@ targets:
     type: application
     platform: iOS
     sources: [App]
+    info:
+      path: FlightInfo.plist
+      properties:
+        UIAppFonts: [AbrilFatface-Regular.ttf, EBGaramond.ttf, EBGaramond-Italic.ttf, Carlito-Regular.ttf, Carlito-Bold.ttf]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.divelab.uitest.flight

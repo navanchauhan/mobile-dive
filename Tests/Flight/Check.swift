@@ -41,6 +41,52 @@ import XCTest
         button(live, "flight.pause").tap()
         button(live, "flight.memory")
     }
+    /// Exercise actual app text and hit targets on each form factor. The
+    /// simulator build also checks the registered PostScript font names.
+    func testReadingLayout() throws {
+        let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready")
+        defer { app.terminate() }
+        let start = button(app, "flight.start")
+        for id in ["flight.start", "flight.settings", "flight.memory", "flight.help"] {
+            let target = button(app, id)
+            XCTAssertGreaterThanOrEqual(target.frame.height, 44, id)
+            XCTAssertGreaterThanOrEqual(target.frame.width, 44, id)
+            XCTAssertTrue(app.frame.contains(target.frame), id)
+            XCTAssertFalse(target.label.isEmpty)
+        }
+        XCTAssertFalse(app.buttons["Follow me on X"].exists)
+        XCTAssertFalse(app.buttons["Buy me a coffee"].exists)
+        XCTAssertTrue(start.isEnabled)
+        capture(app, "reading")
+        try app.performAccessibilityAudit(for: [.textClipped, .sufficientElementDescription, .contrast])
+        let original = app.staticTexts["Ready when you are"].firstMatch.frame.height
+        app.terminate()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        visible(app, "Ready when you are")
+        XCTAssertGreaterThan(app.staticTexts["Ready when you are"].firstMatch.frame.height, original)
+        capture(app, "large-text")
+        button(app, "flight.start").tap()
+        visible(app, "Share your screen")
+        button(app, "flight.stop").tap()
+        button(app, "flight.memory").tap()
+        XCTAssertTrue(app.textFields["task.next"].waitForExistence(timeout: 8))
+        capture(app, "large-memory")
+    }
+    func testEditionSelection() {
+        let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready")
+        defer { app.terminate() }
+        button(app, "flight.settings").tap()
+        for name in ["Night", "Paper", "System"] {
+            let choice = button(app, "appearance." + name)
+            choice.tap()
+            XCTAssertTrue(choice.isSelected, name)
+            capture(app, "edition-" + name.lowercased())
+        }
+        button(app, "flight.done").tap()
+        button(app, "flight.start")
+    }
+
     func testIPadFullScreen() throws {
         try XCTSkipUnless(device == "iPad")
         let app = open()

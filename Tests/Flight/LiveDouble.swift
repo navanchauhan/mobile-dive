@@ -77,6 +77,10 @@ enum RouterProbe {
     // Frozen presentation states for the disposable simulator. The production
     // target does not include this file or any launch-argument handlers.
     init() {
+        for face in ["AbrilFatface-Regular", "EBGaramond-Regular", "EBGaramond-Italic",
+                     "EBGaramond-Medium", "EBGaramond-SemiBold", "Carlito-Regular", "Carlito-Bold"] {
+            precondition(UIFont(name: face, size: 18)?.fontName == face, "Missing typeface: \(face)")
+        }
         let args = ProcessInfo.processInfo.arguments
         guard let idx = args.firstIndex(of: "--test-preview"), args.indices.contains(idx + 1) else { return }
         let state = args[idx + 1]

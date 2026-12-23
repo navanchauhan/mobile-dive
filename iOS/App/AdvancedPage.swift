@@ -8,7 +8,7 @@ struct AdvancedPage: View {
     var body: some View {
         ChoicePage(title: "Advanced") {
             OwnModel(setup: $setup)
-            FlightSection(title: "Settings", inset: 18) {
+            FlightSection(title: "Settings") {
                 Option(title: "Thinking", choice: $setup.tuning.thinking, choices: [(.off, "Off")] + [
                     (.minimal, "Minimal"), (.low, "Low"), (.medium, "Medium"), (.high, "High")])
                 Option(title: "Picture size", choice: $setup.tuning.side, choices: [(768, "Small"), (1024, "Medium"), (1536, "Large")])
@@ -16,8 +16,8 @@ struct AdvancedPage: View {
                 Option(title: "Temperature", choice: $setup.tuning.temperature, choices: [0, 0.3, 0.7, 1].map { ($0, $0.formatted()) })
             }
             FlightSection(title: "Timing") {
-                Switch(title: "Start before I finish", note: "Opens apps as you name them", icon: "bolt.fill", hue: .lilac, on: $setup.eager)
-                Switch(title: "Instant commands", note: "Such as “Open Maps”, in English", icon: "forward.fill", hue: .sky, on: $setup.instant)
+                Switch(title: "Start before I finish", note: "Opens apps as you name them", on: $setup.eager)
+                Switch(title: "Instant commands", note: "Such as “Open Maps”, in English", on: $setup.instant)
             }
             FlightSection(title: "Extra instructions") {
                 Words(text: $setup.tuning.words.words, prompt: "Always use metric units.", id: "ai.words")
@@ -59,20 +59,20 @@ private struct OwnModel: View {
     private var fresh: Bool { !typed.isEmpty && typed != setup.hands.id }
 
     var body: some View {
-        FlightSection(title: "Model", footer: "It has to see pictures and use tools.", inset: 18) {
+        FlightSection(title: "Model", footer: "It has to see pictures and use tools.") {
             HStack(spacing: 10) {
                 TextField("maker/model", text: $name).font(.body.monospaced()).focused($writing)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).submitLabel(.done)
                     .onSubmit { if fresh { look() } }
                     .accessibilityLabel("Model name").accessibilityIdentifier("ai.model")
                 if fresh {
-                    Button("Use", action: look).font(.body.weight(.semibold)).foregroundStyle(FlightPalette.action)
+                    Button("Use", action: look).font(Book.control).foregroundStyle(FlightPalette.action)
                         .disabled(state == .looking).accessibilityIdentifier("ai.model.use")
                 }
             }
             .padding(.horizontal, 18).frame(minHeight: 58)
             HStack(spacing: 10) {
-                note.font(.subheadline).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                note.font(Book.note).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 if state == .looking || state == .testing { ProgressView() }
                 else if state == .unknown { action("Use anyway") { take(.named(typed)) } }
                 else if !fresh { action("Test", test).accessibilityIdentifier("ai.model.test") }
@@ -84,14 +84,14 @@ private struct OwnModel: View {
         .onChange(of: name) { if state != .looking { state = .none } }
     }
     private func action(_ title: LocalizedStringKey, _ run: @escaping () -> Void) -> some View {
-        Button(title, action: run).font(.body.weight(.semibold)).foregroundStyle(FlightPalette.action).frame(minHeight: 44)
+        Button(title, action: run).font(Book.control).foregroundStyle(FlightPalette.action).frame(minHeight: 44)
     }
     private var note: Text {
         switch state {
         case .looking: Text("Looking it up…").foregroundStyle(FlightPalette.detail)
         case .testing: Text("Asking for one tap…").foregroundStyle(FlightPalette.detail)
         case .unknown: Text("OpenRouter lists no such model that sees and uses tools.").foregroundStyle(FlightPalette.detail)
-        case .said(let words, let good): Text(words).foregroundStyle(good ? FlightPalette.sea : FlightPalette.ink)
+        case .said(let words, let good): Text(words).foregroundStyle(good ? FlightPalette.action : FlightPalette.ink)
         case .none: Text(fresh ? "Not in use yet" : "In use: \(setup.hands.name)").foregroundStyle(FlightPalette.detail)
         }
     }
@@ -137,7 +137,7 @@ private struct Option<Value: Hashable>: View {
     let choices: [(value: Value, name: String)]
     var body: some View {
         HStack {
-            Text(title).font(.body.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading).accessibilityHidden(true)
+            Text(title).font(Book.body).frame(maxWidth: .infinity, alignment: .leading).accessibilityHidden(true)
             Picker(title, selection: $choice) {
                 Text("Automatic").tag(Value?.none)
                 ForEach(choices, id: \.value) { Text($0.name).tag(Value?.some($0.value)) }
@@ -155,7 +155,7 @@ private struct Words: View {
     let id: String
     var body: some View {
         TextField(prompt, text: $text, axis: .vertical).lineLimit(2...8)
-            .font(code ? .callout.monospaced() : .body)
+            .font(code ? .callout.monospaced() : Book.body)
             .textInputAutocapitalization(code ? .never : .sentences).autocorrectionDisabled(code)
             .keyboardType(code ? .asciiCapable : .default)
             .padding(.horizontal, 18).padding(.vertical, 14).accessibilityIdentifier(id)

@@ -23,7 +23,7 @@ struct YourAIPage: View {
 }
 struct SmallPrint: ViewModifier {
     func body(content: Content) -> some View {
-        content.font(.footnote).foregroundStyle(FlightPalette.detail).lineSpacing(2)
+        content.font(Book.note).foregroundStyle(FlightPalette.detail).lineSpacing(2)
             .padding(.horizontal, 16).fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -38,16 +38,14 @@ private struct Choice: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.headline)
-                    Text(note).font(.footnote).foregroundStyle(FlightPalette.detail)
+                    Text(title).font(Book.heading)
+                    Text(note).font(Book.note).foregroundStyle(FlightPalette.detail)
                 }
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: chosen ? "checkmark.circle.fill" : "circle").font(.title3)
-                    .foregroundStyle(chosen ? FlightPalette.sea : FlightPalette.detail.opacity(0.4))
+                Text(chosen ? "Selected" : "Choose").font(Book.label).foregroundStyle(FlightPalette.action)
             }
-            .padding(.horizontal, 18).padding(.vertical, 14).contentShape(Rectangle())
-            .flightCard()
-            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(FlightPalette.sea.opacity(chosen ? 0.6 : 0), lineWidth: 1.5))
+            .padding(.vertical, 14).contentShape(Rectangle())
+            .overlay(alignment: .bottom) { Hairline() }
         }
         .buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : []).accessibilityIdentifier(id)
     }
@@ -62,28 +60,27 @@ private struct MixSections: View {
         FlightSection(footer: footer) { Tradeoff(setup: $setup).padding(18) }
         FlightSection {
             NavigationLink { HandsPage(hands: $setup.hands) } label: {
-                FlightRow(title: "Sees and taps", note: "\(setup.hands.name)", icon: "hand.tap.fill", hue: .sky) { RowArrow() }
+                FlightRow(title: "Sees and taps", note: "\(setup.hands.name)") { RowAction() }
             }
             .buttonStyle(RowButton()).accessibilityIdentifier("ai.hands")
             NavigationLink { EarsPage(ears: $setup.ears) } label: {
-                FlightRow(title: "Hears you", note: "\(setup.ears.name)", icon: "ear.fill", hue: .rose) { RowArrow() }
+                FlightRow(title: "Hears you", note: "\(setup.ears.name)") { RowAction() }
             }
             .buttonStyle(RowButton()).accessibilityIdentifier("ai.ears")
             NavigationLink { AdvancedPage(setup: $setup) } label: {
-                FlightRow(title: "Advanced", note: setup.changes == 0 ? nil : "\(setup.changes) changed",
-                    icon: "slider.horizontal.3", hue: .lilac) { RowArrow() }
+                FlightRow(title: "Advanced", note: setup.changes == 0 ? nil : "\(setup.changes) changed") { RowAction() }
             }
             .buttonStyle(RowButton()).accessibilityIdentifier("ai.advanced")
         }
         FlightSection(footer: "ElevenLabs hears you. \(setup.hands.maker) sees your screen.") {
             if let last {
-                FlightRow(title: "Last call", note: "\(words(last))", icon: "clock.fill", hue: .lilac)
+                FlightRow(title: "Last call", note: "\(words(last))")
             }
             Link(destination: URL(string: "https://openrouter.ai/activity")!) {
-                FlightRow(title: "OpenRouter credit", icon: "creditcard.fill", hue: .mint) {
+                FlightRow(title: "OpenRouter credit") {
                     HStack(spacing: 6) {
                         if let credit { Text(credit, format: .currency(code: "USD")).font(.subheadline.weight(.semibold)).monospacedDigit() }
-                        RowArrow(leaves: true)
+                        RowAction(leaves: true)
                     }
                 }
             }
@@ -113,14 +110,10 @@ private struct Tradeoff: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.title3.weight(.bold)).tracking(-0.4)
+            Text(title).font(Book.heading)
             VStack(spacing: 6) {
-                Slider(value: place, in: 0...2, step: 1) { Text("Speed or accuracy") } minimumValueLabel: {
-                    Image(systemName: "hare.fill")
-                } maximumValueLabel: {
-                    Image(systemName: "scope")
-                }
-                .tint(FlightPalette.sea).opacity(setup.preset == nil ? 0.45 : 1).accessibilityIdentifier("ai.tradeoff")
+                Slider(value: place, in: 0...2, step: 1) { Text("Speed or accuracy") }
+                .tint(FlightPalette.action).opacity(setup.preset == nil ? 0.45 : 1).accessibilityIdentifier("ai.tradeoff")
                 .accessibilityValue(Text(title))
                 HStack { Text("Faster"); Spacer(); Text("More accurate") }.font(.caption).foregroundStyle(FlightPalette.detail)
             }
@@ -147,7 +140,7 @@ private struct Fact: View {
     let label: LocalizedStringKey
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(value ?? "–").font(.headline).monospacedDigit().contentTransition(.numericText())
+            Text(value ?? "–").font(Book.heading).monospacedDigit().contentTransition(.numericText())
             Text(label).font(.caption).foregroundStyle(FlightPalette.detail).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
@@ -167,7 +160,7 @@ private struct EarsPage: View {
     @Binding var ears: RouterSetup.Ears
     var body: some View {
         ChoicePage(title: "Hears you") {
-            FlightSection(footer: "Both understand many languages.", inset: 18) {
+            FlightSection(footer: "Both understand many languages.") {
                 ForEach(RouterSetup.Ears.allCases) { option in
                     Pick(title: "\(option.name)", note: option.foresees ? "Can tell when you’re about to finish" : "Waits until you’ve finished",
                         chosen: option == ears) { ears = option }
@@ -190,17 +183,17 @@ private struct HandsPage: View {
     var body: some View {
         ChoicePage(title: "Sees and taps") {
             if query.isEmpty {
-                FlightSection(title: "Tested on an iPhone screen", footer: "Time a step, tests passed, cost a request.", inset: 18) {
+                FlightSection(title: "Tested on an iPhone screen", footer: "Time a step, tests passed, cost a request.") {
                     ForEach(RouterModel.tested) { model in row(model) }
                 }
             }
             if !RouterModel.tested.contains(where: { $0.id == hands.id }), query.isEmpty {
-                FlightSection(title: "Your pick", inset: 18) { row(hands) }
+                FlightSection(title: "Your pick") { row(hands) }
             }
-            FlightSection(title: "Everything else on OpenRouter", footer: "Not tested by us. Some will miss.", inset: 18) {
+            FlightSection(title: "Everything else on OpenRouter", footer: "Not tested by us. Some will miss.") {
                 if found.isEmpty {
                     Text(failed ? "Couldn’t load the list. Check your connection." : others.isEmpty ? "Loading…" : "No match.")
-                        .font(.subheadline).foregroundStyle(FlightPalette.detail).padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                        .font(Book.note).foregroundStyle(FlightPalette.detail).padding(18).frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     ForEach(found.prefix(query.isEmpty ? 12 : 40)) { model in row(model) }
                 }
@@ -222,7 +215,7 @@ private struct HandsPage: View {
     }
 }
 
-/// A second level inside the sheet, with the same sky and cards.
+/// A second level inside the sheet, with the same reading width.
 struct ChoicePage<Content: View>: View {
     let title: LocalizedStringKey
     @ViewBuilder let content: Content
@@ -232,7 +225,7 @@ struct ChoicePage<Content: View>: View {
                 .frame(maxWidth: 560).frame(maxWidth: .infinity)
                 .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 28)
         }
-        .background { FlightSky(calm: true) }
+        .background(FlightPalette.paper.ignoresSafeArea())
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -245,11 +238,11 @@ private struct Pick: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.body.weight(.medium))
-                    Text(note).font(.footnote).foregroundStyle(FlightPalette.detail)
+                    Text(title).font(Book.body)
+                    Text(note).font(Book.note).foregroundStyle(FlightPalette.detail)
                 }
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                if chosen { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(FlightPalette.sea) }
+                if chosen { Text("Selected").font(Book.label).foregroundStyle(FlightPalette.action) }
             }
             .padding(.horizontal, 18).padding(.vertical, 13).contentShape(Rectangle())
         }
