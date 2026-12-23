@@ -162,3 +162,7 @@ Offline tests cover a click after a rejected pointer move, one retry of the app 
 The author of this change tried it on an iPhone with iOS 27.3: a call started from Control Center over Calculator, a tap, a spoken reply and the end of the call from the button. Canceling the panel, ending from iOS’s sharing indicator and MD-32 with VPN replacement turned off worked as well.
 
 Offline tests cover the state of the button, a quick restart, Keychain failures, the wait for a stable app in front, late and early screen and microphone samples, and that a background start never searches ports or changes the network. The start of every call changed with it: the route, the first samples and the channel are awaited by event instead of polled.
+
+## 1.0 (30) Action button
+
+On an iPhone 18 Pro with iOS 27.3, calls started from Control Center, from the app, from the Action button and with Siri worked. Offline, the shortcut leaves the app closed once setup is done and opens it otherwise. Not checked separately: the shortcut and the control on the Action button.

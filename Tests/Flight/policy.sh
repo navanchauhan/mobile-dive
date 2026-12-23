@@ -17,6 +17,7 @@ swiftc -swift-version 5 -parse-as-library \
     cat Tests/Flight/ControlEntry.swift
     sed -n '/^@MainActor enum ControlHost {/,/^}$/p' iOS/App/FlightLive.swift
     echo 'extension FlightLive {'
+    sed -n '/^    fileprivate var missing:/,/^    }$/p' iOS/App/FlightLive.swift
     sed -n '/^    fileprivate func startFromControl(/,/^    }$/p' iOS/App/FlightLive.swift
     echo '}'
 } > "$work/Entry.swift"

@@ -400,6 +400,21 @@ import XCTest
         XCTAssertFalse(app.buttons["flight.stop"].exists)
         XCTAssertFalse(app.staticTexts["Share your screen"].exists)
     }
+    func testIntentHandoff() {
+        // Incomplete setup must not queue a start, even if setup just finished.
+        let setup = open("--test-paired","--test-signed-in","--test-preview","ready","--test-intent-setup")
+        button(setup,"flight.start")
+        XCTAssertFalse(setup.buttons["flight.stop"].exists)
+        setup.terminate()
+        let active = open("--test-paired","--test-signed-in","--test-preview","listening","--test-intent-start")
+        button(active,"flight.stop")
+        active.terminate()
+        let app = open("--test-paired","--test-signed-in","--test-preview","ready","--test-intent-start")
+        defer { app.terminate() }
+        visible(app,"Share your screen")
+        button(app,"flight.stop").tap()
+        button(app,"flight.start")
+    }
     func testErrorRecoveryAndSharingCancel() {
         let app = open("--test-paired","--test-signed-in","--test-error")
         defer { app.terminate() }

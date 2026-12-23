@@ -5,16 +5,25 @@ import Observation
 /// It starts whichever AI its owner picked. Saved shortcuts keep the type's name.
 struct StartSkydive: AppIntent {
     static let title: LocalizedStringResource = "Start a Call"
-    static let description = IntentDescription("Opens Mobile Dive and starts a call. During a call, it ends the call.")
-    /// Shortcuts keep the full in-app setup and sharing flow.
-    static var supportedModes: IntentModes { .foreground }
+    static let description = IntentDescription("Starts a call from the app you’re in. During a call, it ends the call.")
+    /// Only unfinished setup brings the app to the front.
+    static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
+    static var allowedExecutionTargets: IntentExecutionTargets { .main }
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
-    func perform() async throws -> some IntentResult {
-        await CallRequest.shared.ask()
+    @MainActor func perform() async throws -> some IntentResult {
+        guard let action = try await ControlHost.toggle() else { return .result() }
+        if systemContext.currentMode.canContinueInForeground { try await continueInForeground(alwaysConfirm: false) }
+        try Task.checkCancellation()
+        CallRequest.shared.ask(action)
         return .result()
     }
 }
+
+#if os(iOS)
+// The same start as the button in Control Center.
+extension StartSkydive: AudioRecordingIntent, AudioPlaybackIntent, LiveActivityIntent {}
+#endif
 
 struct DiveShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
@@ -29,11 +38,11 @@ struct DiveShortcuts: AppShortcutsProvider {
 
 /// Carries a press to the home screen, which may still be opening.
 @MainActor @Observable final class CallRequest {
-    enum Action { case toggle, start }
+    enum Action { case setup, start }
     static let shared = CallRequest()
     private(set) var asked: ContinuousClock.Instant?
-    private var action: Action = .toggle
-    func ask(_ action: Action = .toggle) {
+    private var action: Action = .setup
+    func ask(_ action: Action) {
         self.action = action
         asked = .now
     }

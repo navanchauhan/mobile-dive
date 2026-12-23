@@ -20,9 +20,7 @@
 5. Answer Skydive’s questions by voice, by replying to its notification or in Mobile Dive. Asking for something covers sending, posting or deleting what you named. It should still ask before paying, and only you can allow that.
 6. Stop with the sharing indicator or return to Mobile Dive and tap **Stop Skydive**. Opening Mobile Dive doesn’t end the call.
 
-To start with one press, choose **Mobile Dive → Start a Call** as the Shortcut in Settings → Action Button. Press it again to end the call.
-
-To start without leaving your app, open Control Center, tap **+ → Add a Control** and choose **Mobile Dive** ([how it works](Docs/ControlCenter.md)).
+To start without leaving your app, open Control Center, tap **+ → Add a Control** and choose **Mobile Dive**. For the Action button, choose it under **Settings → Action Button → Controls**. Press again to end the call ([how it works](Docs/ControlCenter.md)).
 
 **OpenAI receives the shared display, including notifications, and your voice.** Calls use your Skydive allowance. Stay present, supervise actions and stop before opening anything sensitive. [Privacy](https://mobile-dive.web.app/privacy) · [Security](SECURITY.md)
 

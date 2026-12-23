@@ -1298,8 +1298,10 @@ import AVFAudio
             CallRequest.shared.ask(.start)
             return
         }
+        try Task.checkCancellation()
+        guard UIApplication.shared.isProtectedDataAvailable else {throw CancellationError()}
         do {
-            guard !setup.repairSuggested else {throw FlightFault.pairSaved}
+            if let fault=missing {throw fault}
             try await live.startFromControl(received:received)
         } catch let fault as FlightFault {
             // Control Center doesn't open the app or show why nothing happened.
@@ -1307,20 +1309,38 @@ import AVFAudio
             throw fault
         }
     }
+
+    /// Siri and the Action button decide once. A delayed handoff must never
+    /// toggle a different call or queue a start behind unfinished setup.
+    static func toggle() async throws -> CallRequest.Action? {
+        try Task.checkCancellation()
+        let next=live.controls.state.action
+        if next == .start {
+            let app=UIApplication.shared
+            guard app.isProtectedDataAvailable else {throw CancellationError()}
+            guard live.phase == .idle,!live.signingIn,!setup.busy,!setup.pairing,
+                  missing == nil else {return .setup}
+            guard app.applicationState == .background else {return .start}
+        }
+        try await press(next)
+        return nil
+    }
+    /// What the owner still has to do in the app before a call can start elsewhere.
+    private static var missing:FlightFault? {setup.repairSuggested ? .pairSaved:live.missing}
 }
 
 extension FlightLive {
     fileprivate func tell(_ words:String){notices.finish(words)}
+    fileprivate var missing:FlightFault? {
+        account.restoreIfNeeded();signedIn=connected
+        guard PairStore.present,!needsPairing else {return .pairSaved}
+        guard signedIn,supportStep == .idle,UserDefaults.standard.bool(forKey:"flight.completedSetup") else {return .session("Finish setup first.")}
+        return AVAudioApplication.shared.recordPermission == .granted ? nil:.microphone
+    }
     fileprivate func startFromControl(received:Double) async throws {
         try Task.checkCancellation()
         guard phase == .idle,!signingIn,app.applicationState == .background,
               app.isProtectedDataAvailable else {throw CancellationError()}
-        account.restoreIfNeeded()
-        signedIn=connected
-        guard PairStore.present,!needsPairing else {throw FlightFault.pairSaved}
-        guard signedIn,supportStep == .idle,UserDefaults.standard.bool(forKey:"flight.completedSetup")
-        else {throw FlightFault.session("Finish setup in Mobile Dive before using Control Center.")}
-        guard AVAudioApplication.shared.recordPermission == .granted else {throw FlightFault.microphone}
         try checkControlTask()
         fresh()
         requestedTask=nil;resumeGate=ResumeGate();needsInstruction=false;continuing=false
@@ -1348,7 +1368,7 @@ extension FlightLive {
     // A background start cannot resolve an uncertain action on the owner's behalf.
     private func checkControlTask() throws {
         if let saved=try savedTask(),saved.unresolved>0 {
-            throw FlightFault.session("Check the last input in Task memory before starting a Control Center call.")
+            throw FlightFault.session("Check the last input in Task memory before starting a call outside Mobile Dive.")
         }
     }
 

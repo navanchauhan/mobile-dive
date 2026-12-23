@@ -6,7 +6,7 @@ import UserNotifications
 enum SettingsStep { case signIn, router, pair, test, check, guide, forget }
 
 enum ActionButton {
-    static let steps = "In iPhone Settings, open Action Button, swipe to Shortcut and choose Mobile Dive, then Start a Call. Press it to start a call and again to end it. You can also say “Hey Siri, start Mobile Dive.”"
+    static let steps = "In iPhone Settings, open Action Button, swipe to Controls and choose Mobile Dive. Press it from any app to start a call and again to end it. You can also say “Hey Siri, start Mobile Dive.”"
 }
 
 enum ControlButton {

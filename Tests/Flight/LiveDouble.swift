@@ -52,6 +52,7 @@ enum RouterProbe {
 @MainActor enum ControlHost {
     static let setup = FlightModel(), live = FlightLive()
     static func press(_ target: CallDestination) async throws {}
+    static func toggle() async throws -> CallRequest.Action? { .start }
 }
 
 @MainActor final class FlightLive: ObservableObject {
@@ -89,6 +90,10 @@ enum RouterProbe {
             precondition(UIFont(name: face, size: 18)?.fontName == face, "Missing typeface: \(face)")
         }
         let args = ProcessInfo.processInfo.arguments
+        if args.contains("--test-intent-start") { CallRequest.shared.ask(.start) }
+        if args.contains("--test-intent-setup") { CallRequest.shared.ask(.setup) }
+        // Setup left unfinished by an earlier test starts a check by itself.
+        if args.contains("--test-not-found") { UserDefaults.standard.set(true, forKey: "flight.completedSetup") }
         guard let idx = args.firstIndex(of: "--test-preview"), args.indices.contains(idx + 1) else { return }
         let state = args[idx + 1]
         let completed = ["ready", "warming", "sharing", "listening", "question", "asking", "reply", "interrupted"].contains(state)

@@ -4,6 +4,8 @@ import Foundation
 @MainActor enum ControlHost {
     static var presses=[CallDestination]()
     static func press(_ target:CallDestination) async throws { presses.append(target) }
+    static var ready=false
+    static func toggle() async throws -> CallRequest.Action? { ready ? nil : .setup }
 }
 
 /// Dispatch the same actions as WidgetKit without opening a call or
@@ -47,7 +49,11 @@ import Foundation
         requests.ask(.start)
         precondition(requests.take() == .start && requests.take() == nil)
         _ = try await StartSkydive().perform()
-        precondition(requests.take() == .toggle && requests.take() == nil)
+        precondition(requests.take() == .setup && requests.take() == nil)
+        // Once setup is done, the call starts or ends without opening the app.
+        ControlHost.ready=true
+        _ = try await StartSkydive().perform()
+        precondition(requests.take() == nil)
         var gate=ControlFrontGate()
         let own=ProcessInfo.processInfo.processIdentifier
         let one:Int32=own == 17 ? 21:17, two:Int32=own == 18 ? 22:18

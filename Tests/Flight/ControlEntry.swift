@@ -27,7 +27,7 @@ struct ResumeGate {var waiting=false}
         static let standard=UserDefaults()
         func bool(forKey key:String)->Bool {key=="flight.completedSetup" && ControlHost.live.complete}
     }
-    struct Account {func restoreIfNeeded(){}}
+    @MainActor final class Account {var reads=0;func restoreIfNeeded(){reads+=1}}
     struct Controls {
         var state=CallControl.idle
         func publish(){}
@@ -46,7 +46,8 @@ struct ResumeGate {var waiting=false}
     var stops=0,issues=0
     func fresh(){}
     func tell(_ text:String){issues+=1}
-    func checkControlTask() throws {}
+    var unresolved=false
+    func checkControlTask() throws {if unresolved {throw FlightFault.session("uncertain")}}
     func begin(test:Bool,fromControl:Bool,path:FlightPath) {
         precondition(!test && fromControl && path.start>0)
         precondition(requestedTask==nil && !resumeGate.waiting && !needsInstruction && !continuing)
@@ -95,6 +96,44 @@ struct ResumeGate {var waiting=false}
         _ = try await DiveControlIntent(.stop).perform()
         _ = try await DiveControlIntent(.stop).perform()
         precondition(live.phase == .idle && live.stops==2 && picker.starts==2)
+        let requests=CallRequest.shared
+        func shortcut() async throws { _ = try await StartSkydive().perform() }
+        func handoff(_ action:CallRequest.Action) async throws {
+            try await shortcut()
+            precondition(requests.take()==action && requests.take()==nil && picker.starts==2)
+        }
+        let reads=live.account.reads
+        live.app.isProtectedDataAvailable=false
+        do {try await shortcut();fatalError("locked")} catch is CancellationError {}
+        precondition(live.account.reads==reads && requests.take()==nil)
+        live.app.isProtectedDataAvailable=true
+        ControlHost.setup.busy=true; try await handoff(.setup); ControlHost.setup.busy=false
+        ControlHost.setup.pairing=true; try await handoff(.setup); ControlHost.setup.pairing=false
+        ControlHost.setup.repairSuggested=true; try await handoff(.setup); ControlHost.setup.repairSuggested=false
+        PairStore.present=false; try await handoff(.setup); PairStore.present=true
+        live.needsPairing=true; try await handoff(.setup); live.needsPairing=false
+        live.connected=false; try await handoff(.setup); live.connected=true
+        live.complete=false; try await handoff(.setup); live.complete=true
+        AVAudioApplication.shared.recordPermission = .denied
+        try await handoff(.setup)
+        AVAudioApplication.shared.recordPermission = .granted
+        live.app.applicationState = .active
+        try await handoff(.start)
+        live.app.applicationState = .background
+        live.unresolved=true
+        do {try await shortcut();fatalError("unresolved")} catch let fault as FlightFault {
+            precondition(fault.message=="uncertain" && requests.take()==nil && picker.starts==2)
+        }
+        live.unresolved=false
+        picker.cancel={live.stop()}
+        try await shortcut()
+        precondition(picker.starts==3 && picker.stops==2 && live.phase == .idle)
+        picker.cancel=nil
+        try await shortcut()
+        precondition(picker.starts==4 && live.phase == .sharing && requests.take()==nil)
+        try await shortcut()
+        precondition(picker.starts==4 && live.phase == .idle && live.stops==4 && requests.take()==nil)
+        print("PASS Siri/Action button perform: protected data, setup-only fallback, foreground start, uncertain action, cancel, background picker, second press stops")
         print("PASS intent entry: lock, pairing, sign-in, setup, mic, app handoff, clean task, cancel cleanup and stale start/stop")
     }
 }

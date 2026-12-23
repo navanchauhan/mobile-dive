@@ -434,11 +434,7 @@ struct LiveView: View {
 
     /// Control Center, the Action button or Siri. Unfinished setup just stays on screen.
     private func pressed(_ action: CallRequest.Action) async {
-        if live {
-            if action == .toggle { model.stop() }
-            return
-        }
-        guard model.phase == .idle else { return }
+        guard action == .start, !live, model.phase == .idle else { return }
         afterSheet = nil
         sheet = nil
         // A page may be closing, or the last call.
