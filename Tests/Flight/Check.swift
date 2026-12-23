@@ -80,7 +80,9 @@ import XCTest
     }
 
     func testPairingRecovery() {
-        let app=open("--test-paired","--test-signed-in","--test-repair","--test-missing")
+        // A previous test may have finished setup. Start paired but unfinished
+        // so the automatic check actually runs in any test order.
+        let app=open("--test-paired","--test-signed-in","--test-repair","--test-missing","--test-preview","paired")
         defer {app.terminate()}
         // The check runs by itself when setup isn't finished.
         visible(app,"Pair this \(device) again")
