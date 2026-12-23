@@ -42,7 +42,9 @@ import Foundation
     }()
 
     /// The app or screen in front, as FlightLive counts them.
+    let actionDeadline = Double.infinity // FlightLive bounds every driver submission.
     private var view: UInt64 = 0
+    private var viewBoundary = 0.0
     private var shown: (image: CGImage, view: UInt64, size: (Double, Double))?
     private var excused = false
     private var changedAt = 0.0, seenAt = 0.0, seen = [UInt8]()
@@ -146,7 +148,10 @@ import Foundation
         guard alive else { return }
         microphone.enabled = true
     }
-    func changeView(_ revision: UInt64, after time: Double) { view = revision }
+    func changeView(_ revision: UInt64, after time: Double) {
+        view = revision
+        viewBoundary = time
+    }
     func fence() {}
     func say(_ text: String) -> Bool {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -543,8 +548,9 @@ import Foundation
     }
     /// `step` is when the last step was sent, if the picture is to show its result.
     private func picture(after step: Double? = nil) async -> [String: Any]? {
-        guard let capture, let image = capture.latestFrame, ScreenFrame.hasContrast(image),
-              step == nil || capture.lastFrameAt > (step ?? 0) else { return nil }
+        guard let frame = capture?.snapshot, frame.at > max(viewBoundary, step ?? 0),
+              ScreenFrame.hasContrast(frame.image) else { return nil }
+        let image = frame.image
         let view = view, side = setup.tuning.side ?? 1024
         guard let photo = await Task.detached(priority: .userInitiated, operation: { ScreenPatch.photo(image, tall: side) }).value else { return nil }
         guard self.view==view, active, !Task.isCancelled else {return nil}

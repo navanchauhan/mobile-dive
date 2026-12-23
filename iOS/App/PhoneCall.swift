@@ -13,6 +13,8 @@ extension SoloAudio: VoiceInput {}
 @MainActor protocol PhoneCall: AnyObject {
     var voice: any VoiceInput { get }
     var alive: Bool { get }
+    /// Local expiry already imposed by the caller. Pacing cannot extend it.
+    var actionDeadline: Double { get }
     /// Whether dialling again could help after this call dropped.
     var mayRejoin: Bool { get }
     /// Fixed names and counts for the report. Never contents.

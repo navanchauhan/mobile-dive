@@ -93,6 +93,52 @@ import XCTest
         try app.performAccessibilityAudit(for: [.contrast, .textClipped, .sufficientElementDescription])
     }
 
+    func testActionSpeed() {
+        let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready")
+        defer { XCUIDevice.shared.orientation = .portrait; app.terminate() }
+        func option(_ name: String) -> XCUIElement {
+            let id = "speed." + name
+            revealSettingsRow(app, id)
+            let choice = button(app, id)
+            XCTAssertGreaterThanOrEqual(choice.frame.height, 43.99)
+            XCTAssertTrue(app.frame.contains(choice.frame))
+            return choice
+        }
+        button(app, "flight.settings").tap()
+        XCTAssertTrue(option("Balanced").isSelected)
+        for name in ["Deliberate", "Fast"] {
+            let choice = option(name)
+            choice.tap()
+            XCTAssertTrue(choice.isSelected)
+        }
+        app.terminate()
+        app.launch()
+        button(app, "flight.settings").tap()
+        XCTAssertTrue(option("Fast").isSelected)
+        option("Balanced").tap()
+        let sizes: [(UIDeviceOrientation, String)] = device == "iPad"
+            ? [(.portrait, "portrait"), (.landscapeLeft, "left"), (.landscapeRight, "right")]
+            : [(.portrait, "portrait")]
+        for (orientation, name) in sizes {
+            XCUIDevice.shared.orientation = orientation
+            for theme in ["Paper", "Night"] {
+                revealSettingsRow(app, "appearance." + theme)
+                button(app, "appearance." + theme).tap()
+                XCTAssertTrue(option("Balanced").isSelected)
+                XCTAssertTrue(app.buttons["speed.Fast"].isHittable)
+                XCTAssertTrue(app.buttons["speed.Deliberate"].isHittable)
+                let label = "speed-" + theme.lowercased() + "-" + name
+                if orientation == .portrait { capture(app, label) }
+                else {
+                    XCTAssertGreaterThan(app.frame.width, app.frame.height)
+                    captureRotatedScreen(label)
+                }
+            }
+        }
+        revealSettingsRow(app, "appearance.System")
+        button(app, "appearance.System").tap()
+    }
+
     func testEditionSelection() {
         let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready")
         defer { app.terminate() }
@@ -125,14 +171,17 @@ import XCTest
             XCTAssertEqual(pair.label, "Pair this iPad")
             XCTAssertTrue(app.frame.contains(pair.frame))
             XCTAssertTrue(app.frame.contains(button(app, "flight.settings").frame))
-            // The app-only snapshot crops the rotated simulator to portrait bounds.
-            // This suite runs in a disposable simulator with only the fixture open.
-            let shot = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation,
-                                     uniformTypeIdentifier: "public.png")
-            shot.name = "flight-ipad-" + name
-            shot.lifetime = .keepAlways
-            add(shot)
+            captureRotatedScreen("ipad-" + name)
         }
+    }
+    // App-only snapshots crop landscape to portrait bounds. This suite
+    // uses a disposable simulator showing only the synthetic fixture.
+    private func captureRotatedScreen(_ name: String) {
+        let shot = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation,
+                                 uniformTypeIdentifier: "public.png")
+        shot.name = "flight-" + name
+        shot.lifetime = .keepAlways
+        add(shot)
     }
     func open(_ args: String...) -> XCUIApplication {
         continueAfterFailure = false
@@ -213,6 +262,7 @@ import XCTest
         let app=open("--test-paired","--test-signed-in","--test-not-found","--test-preview","ready")
         defer {app.terminate()}
         button(app,"flight.settings").tap()
+        revealSettingsRow(app, "flight.guide")
         button(app,"flight.guide").tap()
         button(app,"flight.verify").tap()
         visible(app,"Controls aren’t running")
@@ -344,21 +394,23 @@ import XCTest
     // A full swipe in the iPad sheet can place the target under its
     // translucent navigation bar even while XCTest reports it as hittable.
     private func revealSettingsRow(_ app: XCUIApplication, _ name: String) {
-        guard device == "iPad" else { return }
         let scroll = app.scrollViews.containing(.button, identifier: name).firstMatch
         let row = app.buttons[name].firstMatch
         let bar = app.navigationBars["Settings"].firstMatch
         XCTAssertTrue(scroll.waitForExistence(timeout: 10))
         XCTAssertTrue(bar.waitForExistence(timeout: 6))
-        for _ in 0..<4 {
-            let top = bar.frame.maxY + 12
-            if row.frame.minY > top && row.frame.maxY < scroll.frame.maxY - 18 && row.isHittable { return }
+        // Keep the speed explanation on screen with its buttons.
+        let bottom: CGFloat = name.hasPrefix("speed.") ? 80 : 18
+        for attempt in 0...7 {
+            let top = bar.frame.maxY + 8
+            if row.frame.minY > top && row.frame.maxY < scroll.frame.maxY - bottom && row.isHittable { return }
+            if attempt == 7 { break }
             let down = row.frame.minY <= top
             let from = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.40 : 0.73))
             let to = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.73 : 0.40))
             from.press(forDuration: 0.08, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.35)
         }
-        XCTFail("Could not fully expose the Settings row")
+        XCTFail("Could not fully expose " + name + " in Settings")
     }
     func testForegroundTouch() {
         // A previous signed-in test can leave completedSetup set. Exercise

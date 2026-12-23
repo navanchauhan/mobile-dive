@@ -9,6 +9,8 @@ trap 'rm -rf "$work"' EXIT
 {
  sed '$d' Tests/Flight/SessionChecks.swift
  sed -n '/^    func changeView(/,/^    }$/p; /^    func fence()/,/^    }$/p; /^    func say(/,/^    }$/p; /^    func answer(/,/^    }$/p; /^    private func consent(/,/^    }$/p; /^    private func parting()/,/^    }$/p; /^    private func post(/,/^    }$/p; /^    private func handle(/,/^    }$/p' iOS/App/PhoneSession.swift | sed 's/events?\.asking()/peek.asking()/'
+ sed -n '/^    private func deliver(/,/^    }$/p' iOS/App/RouterCall.swift | sed 's/private func deliver/func deliverMix/'
+ sed -n '/^    private func pauseInput(/,/^    }$/p' iOS/App/FlightLive.swift | sed 's/private func pauseInput/func wallPause/'
  sed -n '/^    private func deliver(/,/^    }$/p' iOS/App/FlightLive.swift | sed 's/private func deliver/func deliver/'
  echo '}'
  sed -n '/^private final class LiveEvents:/,/^}$/p' iOS/App/PhoneSession.swift
@@ -34,7 +36,7 @@ trap 'rm -rf "$work"' EXIT
  sed -n '/^    func connect(account:/,/^    }$/p' iOS/App/RouterCall.swift
  echo '}'
 } > "$work/Listener.swift"
-swiftc -swift-version 5 -parse-as-library iOS/App/{StartGate,ReturnPlace,LaunchName,Channel,TaskMemory,TaskHistory,ScreenPose,ScreenPatch,ControlRecovery,Brain,SessionNotices,ScreenFrame,TypingLayout,FlightPolicy,FlightOpening,FlightFault,OwnerAsk,ScreenScope,PilotAction}.swift Tests/Flight/Continuity.swift "$work/Resume.swift" "$work/Listener.swift" "$work/Return.swift" "$work/Session.swift" -o "$work/check"
+swiftc -swift-version 5 -parse-as-library iOS/App/{ActionSpeed,ActionPace,StartGate,ReturnPlace,LaunchName,Channel,TaskMemory,TaskHistory,ScreenPose,ScreenPatch,ControlRecovery,Brain,SessionNotices,ScreenFrame,TypingLayout,FlightPolicy,FlightOpening,FlightFault,OwnerAsk,ScreenScope,PilotAction}.swift Tests/Flight/Continuity.swift Tests/Flight/PaceChecks.swift "$work/Resume.swift" "$work/Listener.swift" "$work/Return.swift" "$work/Session.swift" -o "$work/check"
 "$work/check"
 swiftc -swift-version 5 -parse-as-library iOS/App/{Brain,SessionNotices}.swift Tests/Flight/Notices.swift -o "$work/notices"
 "$work/notices"

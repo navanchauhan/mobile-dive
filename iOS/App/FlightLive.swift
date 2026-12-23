@@ -80,6 +80,7 @@ import AVFAudio
     /// A requested switch changes the app in front once, a moment later.
     private var arriving=0.0
     private var tapped=0.0
+    private var pace = ActionPace(.balanced)
     private var recovery=ControlRecovery()
     private var recoveryCount=0
     private var retiredReads=[String:Int]()
@@ -774,6 +775,7 @@ import AVFAudio
         screen.present()
     }
     private func wire(_ service:any PhoneCall,_ id:UUID){
+        pace = ActionPace(.selected())
         observedFrame=0
         if let mix=service as? RouterCall {
             mix.book=book
@@ -1118,62 +1120,108 @@ import AVFAudio
         if now-lastAudit>3 {audit("live");lastAudit=now}
     }
 
+    private func pauseInput(_ seconds: Double) async throws {
+        try await Task.sleep(for: .seconds(seconds))
+    }
+
     private func deliver(_ command:Gesture,id:UUID) async throws ->Bool {
         guard ticket==id else {return false}
-        // An app too busy to say it is in front holds up the taps. Leaving it is
-        // safe wherever the phone is, and often the only way on.
+        // Preserve the escape path during control recovery.
         func open()->Bool {command.navigation ? mediaReady(id):ready(id)}
         guard open(),!pending,FlightPolicy.supports(command),let driver,let capture,
-              let frame=capture.latestFrame,let service=session,service.alive else {rejected+=1;return false}
+              let first=capture.snapshot,let service=session,service.alive else {rejected+=1;return false}
         pending=true
         defer {if self.ticket==id {pending=false}}
-        let origin=now,view=revision
-        guard ScreenFrame.hasContrast(frame) else {rejected+=1;return false}
+        let origin=now, view=revision, top=pid, panel=capture.pose
+        let deadline=min(origin+(command.navigation ? 4.5:1.55),service.actionDeadline)
+        guard !FlightDevice.isPad || panel != nil else {return false}
+        let parts=pace.parts(command)
+        guard !parts.isEmpty,parts.allSatisfy({ FlightPolicy.supports($0) }),
+              ScreenFrame.hasContrast(first.image) else {rejected+=1;return false}
+
+        func current()->Bool {
+            !Task.isCancelled && ticket==id && session===service && service.alive &&
+            self.driver===driver && self.capture===capture && capture.pose==panel && driver.pose==panel &&
+            revision==view && pid==top && open() && ask==nil && !resumeGate.waiting &&
+            (command.navigation || (top>0 && top != stranger && top != ProcessInfo.processInfo.processIdentifier))
+        }
         let requested:String?
         if case let .open(name)=command {
             requested=await driver.resolve(name)
             try check(id)
             guard requested != nil else {rejected+=1;return false}
         } else {requested=nil}
-        if command.types,now<tapped+0.2 {
-            // A web page takes a moment to focus the field that was tapped.
-            // Sent at once, the first letter was lost.
-            try await Task.sleep(for:.seconds(tapped+0.2-now))
-        }
-        try check(id)
-        // The monitor follows the foreground app beside this. A switch it saw
-        // began a new revision, and this command belongs to the old one. Asking
-        // again here cost up to 0.95 s in front of a tap on a heavy web page.
-        let deadline=origin+(command.navigation ? 4.5:1.55)
-        guard now<deadline,open(),revision==view,service.alive else {rejected+=1;return false}
-        guard session===service,!Task.isCancelled else {return false}
-        do {try book?.begin(command)} catch {throw TaskStore.Problem.unavailable}
-        if command.navigation {arriving=deadline;lastApp=ReturnPlace()}
-        let (sent,launchedPID)=await driver.issueTracked(command,app:requested,before:deadline,display:capture.pose)
-        try check(id)
-        guard session===service else {return false}
-        do {try book?.resolve(sent == .sent ? .delivered : sent == .changed ? .notSent : .unknown)}
-        catch {throw TaskStore.Problem.unavailable}
-        guard sent == .sent else {arriving=0;rejected+=1;return false}
-        events+=1
-        if case .tap=command {tapped=now;taps+=1;latencies.append(Int(1000*(now-origin)))}
-        guard command.navigation else {return true}
-        if case .home=command {lastApp.home()}
-        else {lastApp.opened(requested,pid:launchedPID,at:now)}
-        switches+=1
-        let issued=now
-        // iOS reports Home as in front about a second after the press.
-        arriving=issued+1.8
-        service.fence()
-        // Accept the first actual transition instead of sleeping on every launch.
-        while capture.lastFrameAt<=issued,now<issued+0.4 {
-            try await Task.sleep(for:.milliseconds(15))
+
+        let baseline=ScreenPatch.outline(first.image)
+        for part in parts {
+            let due=pace.earliest(part,tapped:tapped)
+            guard due<deadline else {rejected+=1;return false}
+            // Bound the interval between cancellation, foreground and pose checks.
+            while now<due {
+                guard current() else {return false}
+                try await pauseInput(min(0.025,max(0,due-now)))
+            }
             try check(id)
+            guard current(),now<deadline,let frame=capture.snapshot,
+                  frame.at>=first.at,frame.image.width==first.image.width,frame.image.height==first.image.height,
+                  ScreenFrame.hasContrast(frame.image) else {rejected+=1;return false}
+            let outline=ScreenPatch.outline(frame.image)
+            guard ActionPace.compatible(baseline,outline,for:part) else {
+                rejected+=1
+                revision &+= 1;changed=now
+                service.fence()
+                service.changeView(revision,after:frame.at.nextDown)
+                return false
+            }
+            guard current(),now<deadline else {return false}
+            do {try book?.begin(part)} catch {throw TaskStore.Problem.unavailable}
+            if part.navigation {arriving=deadline;lastApp=ReturnPlace()}
+            let (sent,launchedPID)=await driver.issueTracked(part,app:requested,before:deadline,display:panel)
+            try check(id)
+            guard session===service else {return false}
+            do {try book?.resolve(sent == .sent ? .delivered : sent == .changed ? .notSent : .unknown)}
+            catch {throw TaskStore.Problem.unavailable}
+            guard sent == .sent else {arriving=0;rejected+=1;return false}
+            events+=1
+            let issued=now
+            pace.received(part,at:issued)
+            if case .tap=part {tapped=issued;taps+=1;latencies.append(Int(1000*(issued-origin)))}
+            if part.navigation {
+                if case .home=part {lastApp.home()}
+                else {lastApp.opened(requested,pid:launchedPID,at:issued)}
+                switches+=1
+                arriving=issued+1.8
+            }
+            switch part {
+            case .text,.erase: continue
+            default: break
+            }
+
+            // Never let a queued tap cross a potentially changing screen, even
+            // within one app. Delivery is already journaled. A timeout just
+            // requires a later capture and a new decision, never a second try.
+            var transition=ScreenTransition(before:outline,issued:issued)
+            var boundary:Double?
+            defer {
+                if ticket==id,session===service,revision==view {
+                    revision &+= 1;changed=boundary ?? now
+                    service.fence()
+                    service.changeView(revision,after:changed)
+                }
+            }
+            var sampled=issued
+            while current(),now<issued+0.5 {
+                if let next=capture.snapshot,next.at>sampled {
+                    sampled=next.at
+                    if ScreenFrame.hasContrast(next.image),
+                       transition.settled(ScreenPatch.outline(next.image),captured:next.at) {
+                        boundary=next.at.nextDown
+                        break
+                    }
+                }
+                try await pauseInput(0.025)
+            }
         }
-        // Nothing moved: this screen was already the destination.
-        let moved=capture.lastFrameAt>issued
-        revision &+= 1;changed=issued
-        service.changeView(revision,after:moved ? issued : capture.lastFrameAt-0.001)
         return true
     }
     func stop(){follow=nil;tries=9;finish(nil,code:"stopped")}

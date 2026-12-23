@@ -98,6 +98,7 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
     private(set) var busyAt=0.0
     private var scene=FreshView()
     private var fenceAt=0.0
+    private(set) var actionDeadline = Double.infinity
     // Fixed keys only. No remote command strings, contents, IDs or coordinates.
     private(set) var counters=[String:Int]()
     private var checking=false
@@ -559,6 +560,11 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
                                     try Task.checkCancellation()
                                     guard alive, !checking, entryView == scene.view, packet.arrival >= fenceAt,
                                           now - sentAt < 2 else { ok=false;break }
+                                    // A pinch or hold is separately authorized on a new
+                                    // frame. Ordinary queued input retains its original TTL.
+                                    actionDeadline = input.requiresFreshPicture ? .infinity : min(packet.arrival + 5, sentAt + 2)
+                                    defer { actionDeadline = .infinity }
+                                    guard now < actionDeadline else { ok=false;break }
                                     ok=try await perform(input)
                                     if !ok {break}
                                 }

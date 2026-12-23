@@ -39,6 +39,7 @@ import CoreText
         precondition(mic.step(at:32,lastAudio:12.5) == .reclaim && mic.step(at:33,lastAudio:12.5) == .lost)
         let fixture = sample([("apple.com",0.08),("MacBook Pro",0.14),("Buy",0.18),
                               ("Learn more",0.38),("Search or enter website",0.86)],light:true)
+        try await paceChecks(fixture)
         try await ReturnChecks.run(fixture)
         let test = TestSession()
         test.frame=fixture
@@ -115,11 +116,15 @@ import CoreText
         print("Passed rejected moves, absolute clicks, missing coordinates and stale frames")
         test.present()
         try await send([
-            command("address",["type":"computer.click","x":360,"y":1100]),
+            command("address",["type":"computer.click","x":360,"y":1100])
+        ],["succeeded"])
+        test.present()
+        try await send([
             command("url",["type":"computer.text","text":"apple.com"]),
-            command("go",enter),
-            command("scroll",["type":"computer.scroll","dy":-120])
-        ],Array(repeating:"succeeded",count:4))
+            command("go",enter)
+        ],["succeeded","succeeded"])
+        test.present()
+        try await send([command("scroll",["type":"computer.scroll","dy":-120])],["succeeded"])
         test.present()
         try await send([
             command("product",click)
@@ -127,16 +132,17 @@ import CoreText
         precondition(test.events==5 && test.taps==2 && test.settled==1 && test.confirmed==4)
         let driver=test.driver!
         precondition(driver.reads==0)
-        // Typing waits for a field tapped a moment ago to take focus.
-        precondition(driver.times[1]-driver.times[0]>=0.19 && driver.times[2]-driver.times[1]<0.1)
-        // Scrolls may follow each other. A tap chosen before them may not.
+        // Scrolling invalidates older scrolls and taps, even within one app.
         let scroll:[String:Any]=["type":"computer.scroll","dy":-8]
         test.present()
-        try await send([command("down1",scroll),command("down2",scroll),command("stale",click)],["succeeded","succeeded","failed"])
-        precondition(test.counters["fail-click-moved"]==1 && test.events==7)
+        try await send([command("down1",scroll),command("down2",scroll),command("stale",click)],["succeeded","failed","failed"])
+        test.present()
+        try await send([command("freshScroll",scroll)],["succeeded"])
+        precondition(test.events==7)
         test.present()
         driver.attempts=5;test.events=5
         for (n,mode) in [TestDriver.Outcome.changed,.uncertain].enumerated() {
+            test.present()
             driver.result=mode
             try await send([command("fail\(n)",click),command("dependent\(n)",enter)],["failed","failed"])
             test.present()
@@ -151,14 +157,19 @@ import CoreText
         try await send([command("confirm",["type":"computer.confirm"]),command("after-confirm",click)],["failed","failed"])
         test.present()
         try await send([command("after",click)],["succeeded"])
+        test.present()
         test.frame=sample([])
         try await send([command("blank",click)],["failed"])
         test.frame=fixture
         test.present()
         try await send([command("retry",click)],["succeeded"])
         precondition(test.events==9 && driver.attempts==11)
-        try await send([command("toolbar",["type":"computer.click","x":360,"y":1240]),command("siteMenu",["type":"computer.click","x":676,"y":71])],["succeeded","succeeded"])
+        test.present()
+        try await send([command("toolbar",["type":"computer.click","x":360,"y":1240]),command("siteMenu",["type":"computer.click","x":676,"y":71])],["succeeded","failed"])
+        test.present()
+        try await send([command("freshMenu",click)],["succeeded"])
         precondition(test.events==11)
+        test.present()
         try await send([command("outside",["type":"computer.click","x":721,"y":120])],["failed"])
         precondition(test.counters["fail-click-bounds"]==1 && test.counters["blocked"]==1)
         precondition(test.counters["fail-click-delivery"]==3 && test.counters["fail-click-checking"]==1)
@@ -171,12 +182,15 @@ import CoreText
         precondition(driver.reads==0 && test.revision==old+1 && test.arriving>test.now && test.sentAt==0)
         test.pump()
         try await send([command("landed",click)],["succeeded"])
-        // Home on the Home Screen changes nothing. The still frame is the view.
+        // A timeout cannot promote an old capture, even on Home.
         test.lastFrameAt=test.now
         test.present()
         let began=test.now
         try await send([command("again",home)],["succeeded"])
         precondition((0.4..<1).contains(test.now-began) && !test.scene.shown)
+        test.pump()
+        precondition(!test.scene.shown)
+        test.lastFrameAt=test.now
         test.pump()
         precondition(test.scene.shown)
         try await send([command("same",click)],["succeeded"])
@@ -416,7 +430,11 @@ extension SessionChecks {
         }
         test.present()
         test.channel?.messages.removeAll()
-        try await test.message(ready((0..<40).map{"tap\($0)"}))
+        // Keep exercising real dispatch and batching on the same screen.
+        let edits = (0..<40).map { ["op":"ready","command_id":"edit\($0)",
+                                   "command":["type":"computer.text","text":"a"]] as [String:Any] }
+        try await test.message(["type":"computer.commands","updates":edits])
+        precondition(test.events==40)
         var got=await test.drained(40)
         precondition(got==Array(repeating:"succeeded",count:40),"\(test.counters)")
         // Steps keep a quiet call open. Tidying up its drawings doesn't.
@@ -427,7 +445,7 @@ extension SessionChecks {
         // A long call forgets old results, never the newest.
         for n in 0..<4100 {test.receipts["old\(n)"]=[:];test.filed.append("old\(n)")}
         try await test.message(ready(["next"]))
-        precondition(test.receipts.count==test.filed.count && test.filed.count<4000 && test.receipts["next"] != nil && test.receipts["tap0"]==nil)
+        precondition(test.receipts.count==test.filed.count && test.filed.count<4000 && test.receipts["next"] != nil && test.receipts["edit0"]==nil)
         _=await test.drained(42)
         let sizes=test.channel!.messages
         precondition(sizes.map(\.count).max()!<=16 && sizes.count>=5,"\(sizes.map(\.count))")
@@ -462,6 +480,7 @@ final class Sink {
     }
 }
 final class TestDriver {
+    var pose:Int?
     var onIssue: (() -> Void)?
     var last:Gesture?
     enum Outcome {case changed,uncertain,sent}
@@ -475,6 +494,8 @@ final class TestDriver {
     func current()async->FlightScene?{ reads+=1;return FlightScene(ok:true,pid:42) }
 }
 final class TestSession {
+    enum FlightDevice { static let isPad = false }
+    var stranger:Int32?
     var book: TaskBook?
     var counters=[String:Int]()
     var onStep:((SessionStep)->Void)?
@@ -488,8 +509,22 @@ final class TestSession {
     func confirm(){confirmed+=1}
     var latestFrame:CGImage? {frame}
     var service:TestSession? {self}
-    var session:TestSession? {self}
-    let pose:Int?=nil
+    var replacement:TestSession?
+    var session:TestSession? {replacement ?? self}
+    var pose:Int?
+    var pace=ActionPace(.fast), actionDeadline=Double.infinity
+    var ask:OwnerAsk?, resumeGate=ResumeGate()
+    var snapshot:(image:CGImage,at:Double)? {frame.map {($0,min(now,lastFrameAt))}}
+    var clock:Double?
+    var onPause:(() -> Void)?
+    var view:UInt64 {revision}
+    var clear:(() -> Bool)?
+    var wallTime=false
+    func pauseInput(_ seconds:Double) async throws {
+        try Task.checkCancellation()
+        if wallTime {try await wallPause(seconds)} else {now+=seconds}
+        onPause?()
+    }
     var capture:TestSession? {self}
     var driver:TestDriver?=TestDriver()
     var channel:Sink?=Sink()
@@ -500,8 +535,8 @@ final class TestSession {
     var origin=0.0,fenceAt=0.0,sentAt=0.0
     private var skew = -ProcessInfo.processInfo.systemUptime
     var now:Double {
-        get {10+skew+ProcessInfo.processInfo.systemUptime}
-        set {skew+=newValue-now}
+        get {clock ?? (10+skew+ProcessInfo.processInfo.systemUptime)}
+        set {if clock != nil { clock=newValue } else { skew+=newValue-now }}
     }
     var perform:((Gesture)async throws->Bool)?
     var onError:((FlightFault?)->Void)?

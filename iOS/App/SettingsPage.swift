@@ -34,6 +34,7 @@ struct SettingsPage: View {
     @State private var microphone = AVAudioApplication.shared.recordPermission
     @State private var alerts: UNAuthorizationStatus?
     @AppStorage(Edition.key) private var edition = Edition.system
+    @AppStorage(ActionSpeed.key) private var speed = ActionSpeed.balanced
     @State private var choosing = false
     @State private var mix = RouterSetup.saved
     @AppStorage(ControlVPN.key) private var switchVPN = ControlVPN.defaultValue
@@ -46,11 +47,25 @@ struct SettingsPage: View {
                 Text(option.rawValue).underline(edition == option)
                     .font(edition == option ? Book.control : Book.label)
                     .foregroundStyle(edition == option ? FlightPalette.action : FlightPalette.detail)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(edition == option ? .isSelected : [])
             .accessibilityIdentifier("appearance." + option.rawValue)
+        }
+    }
+    private var speeds: some View {
+        ForEach(ActionSpeed.allCases, id: \.self) { option in
+            Button { speed = option } label: {
+                Text(option.rawValue).underline(speed == option)
+                    .font(speed == option ? Book.control : Book.label)
+                    .foregroundStyle(speed == option ? FlightPalette.action : FlightPalette.detail)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(speed == option ? .isSelected : [])
+            .accessibilityHint("Sets the pace of taps and typing on this device.")
+            .accessibilityIdentifier("speed." + option.rawValue)
         }
     }
     var body: some View {
@@ -76,6 +91,12 @@ struct SettingsPage: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 24) { editions }.fixedSize()
                     VStack(alignment: .leading) { editions }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            FlightSection(title: "Action speed", footer: "Sets the pace of taps and typing on this device. Model speed stays the same.") {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 20) { speeds }.fixedSize()
+                    VStack(alignment: .leading, spacing: 0) { speeds }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             SettingsVoice()

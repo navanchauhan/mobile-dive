@@ -84,6 +84,9 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     }
 
     var latestFrame: CGImage? { lock.withLock { current } }
+    var snapshot: (image: CGImage, at: Double)? {
+        lock.withLock { current.map { ($0, videoAt) } }
+    }
     var lastFrameAt: Double { lock.withLock { videoAt } }
     var lastAudioAt: Double { lock.withLock { audioAt } }
     var level: Float { lock.withLock { peak } }
@@ -313,6 +316,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     var onReady: (() -> Void)?
     var onEnd: ((String?) -> Void)?
     var latestFrame: CGImage? { media?.latestFrame }
+    var snapshot: (image: CGImage, at: Double)? { media?.snapshot }
     var lastFrameAt: TimeInterval { media?.lastFrameAt ?? 0 }
     var lastAudioAt: TimeInterval { media?.lastAudioAt ?? 0 }
     var level: Float { media?.level ?? 0 }
@@ -646,6 +650,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     var onReady: (() -> Void)?
     var onEnd: ((String?) -> Void)?
     let latestFrame: CGImage? = nil
+    let snapshot: (image: CGImage, at: Double)? = nil
     let lastFrameAt: TimeInterval = 0
     let lastAudioAt: TimeInterval = 0
     let level: Float = 0
