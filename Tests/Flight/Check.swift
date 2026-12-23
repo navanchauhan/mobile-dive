@@ -111,7 +111,8 @@ import XCTest
         try XCTSkipUnless(device == "iPad")
         let app = open()
         defer { XCUIDevice.shared.orientation = .portrait; app.terminate() }
-        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, .landscapeRight] {
+        for (orientation, name) in [(UIDeviceOrientation.portrait, "portrait"),
+                                    (.landscapeLeft, "landscape-left"), (.landscapeRight, "landscape-right")] {
             XCUIDevice.shared.orientation = orientation
             let landscape = orientation != .portrait
             let rotated = NSPredicate { _, _ in
@@ -120,9 +121,17 @@ import XCTest
             expectation(for: rotated, evaluatedWith: app)
             waitForExpectations(timeout: 6)
             visible(app, "Your iPad, by voice")
-            XCTAssertEqual(button(app, "flight.pair").label, "Pair this iPad")
-            button(app, "flight.settings")
-            capture(app, landscape ? "ipad-landscape" : "ipad-portrait")
+            let pair = button(app, "flight.pair")
+            XCTAssertEqual(pair.label, "Pair this iPad")
+            XCTAssertTrue(app.frame.contains(pair.frame))
+            XCTAssertTrue(app.frame.contains(button(app, "flight.settings").frame))
+            // The app-only snapshot crops the rotated simulator to portrait bounds.
+            // This suite runs in a disposable simulator with only the fixture open.
+            let shot = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation,
+                                     uniformTypeIdentifier: "public.png")
+            shot.name = "flight-ipad-" + name
+            shot.lifetime = .keepAlways
+            add(shot)
         }
     }
     func open(_ args: String...) -> XCUIApplication {
@@ -254,6 +263,26 @@ import XCTest
         button(app,"flight.connect")
         XCTAssertFalse(app.buttons["flight.start"].exists)
     }
+    func testKeyboardChoice() {
+        let app = open("--test-paired", "--test-signed-in", "-flight.edition", "Night")
+        defer { app.terminate() }
+        button(app, "flight.settings").tap()
+        revealSettingsRow(app, "flight.keyboard")
+        button(app, "flight.keyboard").tap()
+        capture(app, "keyboard-list")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("Turkish")
+        button(app, "Turkish Q (PC)")
+        capture(app, "keyboard-search")
+        button(app, "Turkish Q (PC)").tap()
+        XCTAssertTrue(button(app, "flight.keyboard").label.contains("Turkish Q (PC)"))
+        button(app, "flight.keyboard").tap()
+        button(app, "On-screen keyboard").tap()
+        XCTAssertTrue(button(app, "flight.keyboard").label.contains("On-screen keyboard"))
+    }
+
     /// The choice, what it means and the model behind it have to agree.
     func testChoosingYourAI() {
         let app = open("--test-paired", "--test-signed-in")

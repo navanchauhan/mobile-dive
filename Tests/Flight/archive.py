@@ -23,6 +23,10 @@ def verify(b,identifier):
                        or path.suffix in ('.trustcache', '.cryptex_info', '.root_hash')
                        for path in b.rglob('*'))
         if b == root:
+            if int(i['CFBundleVersion']) >= 34:
+                for asset in ('KeyboardLayouts.json', 'Unicode-License.txt'):
+                    assert (b/asset).read_bytes() == (Path(__file__).resolve().parents[2]/'iOS/App'/asset).read_bytes()
+                assert len(json.loads((b/'KeyboardLayouts.json').read_bytes())) == 115
             if int(i['CFBundleVersion']) >= 33:
                 assert i.get('UIUserInterfaceStyle', 'Automatic') == 'Automatic'
                 fonts = {'AbrilFatface-Regular.ttf', 'EBGaramond.ttf', 'EBGaramond-Italic.ttf',

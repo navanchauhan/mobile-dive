@@ -74,6 +74,7 @@ struct SettingsPage: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             SettingsVoice()
+            FlightSection { KeyboardChoice() }
             if !FlightDevice.isPad {
                 FlightSection {
                     DisclosureGroup { Text(ActionButton.steps) } label: {
@@ -146,6 +147,73 @@ private struct Status: View {
         } else {
             row.accessibilityElement(children: .combine)
         }
+    }
+}
+
+private struct KeyboardChoice: View {
+    @AppStorage(TypingLayout.preference) private var selected = TypingLayout.defaultID
+    @State private var choosing = false
+    @State private var query = ""
+
+    var body: some View {
+        Button { choosing = true } label: {
+            FlightRow(title: "Keyboard", note: LocalizedStringKey(TypingLayout.selected(selected).name)) { RowAction() }
+        }
+        .buttonStyle(RowButton()).accessibilityIdentifier("flight.keyboard")
+        .sheet(isPresented: $choosing, onDismiss: { query = "" }) {
+            NavigationStack {
+                List {
+                    Section {
+                        choice(.screen)
+                    } footer: {
+                        Text("Taps the keys you see. Slower, but works in any language.")
+                            .font(Book.note).foregroundStyle(FlightPalette.detail)
+                    }
+                    .listRowBackground(Color.clear)
+                    Section {
+                        ForEach(TypingLayout.layouts.filter {
+                            query.isEmpty || $0.name.localizedStandardContains(query) || $0.id.hasPrefix(query.lowercased())
+                        }) { choice($0) }
+                    } header: {
+                        Text("Match your \(FlightDevice.name)’s keyboard").font(Book.heading)
+                            .foregroundStyle(FlightPalette.action).textCase(nil)
+                    }
+                    .listRowBackground(Color.clear)
+                }
+                .listStyle(.plain).scrollContentBackground(.hidden)
+                .background(FlightPalette.paper.ignoresSafeArea())
+                .navigationTitle("Keyboard").navigationBarTitleDisplayMode(.inline)
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a layout")
+                .toolbarBackground(FlightPalette.paper, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        Text("Keyboard").font(Book.heading).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { choosing = false }
+                            .buttonStyle(FlightTextButton()).fixedSize().dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    }.sharedBackgroundVisibility(.hidden)
+                }
+            }
+            .foregroundStyle(FlightPalette.ink).tint(FlightPalette.action)
+            .presentationBackground(FlightPalette.paper)
+        }
+    }
+
+    private func choice(_ layout: TypingLayout) -> some View {
+        Button {
+            selected = layout.id
+            choosing = false
+        } label: {
+            Text(verbatim: layout.name).font(Book.body)
+                .foregroundStyle(layout.id == selected ? FlightPalette.action : FlightPalette.ink)
+                .underline(layout.id == selected)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(layout.id == selected ? .isSelected : [])
     }
 }
 

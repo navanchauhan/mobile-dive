@@ -36,6 +36,25 @@ enum RouterVault { static func read() -> String? { nil } }
         guard case .gestures(let typed) = read("type_text", "{\"text\":\"\u{201C}Caf\u{E9}\u{201D} " + String(repeating: "a", count: 300) + "\",\"submit\":true}") else { preconditionFailure() }
         precondition(typed.count == 4 && typed.last == .enter && typed.allSatisfy(FlightPolicy.supports))
         guard case .refused = read("type_text", #"{"text":"日本"}"#) else { preconditionFailure() }
+        let us = TypingLayout.selected(TypingLayout.defaultID)
+        let turkishQ = TypingLayout.selected("tr-t-k0-osx-qwerty-var")
+        let phrase = "İstanbul, Iğdır, Çeşme, Özgür, ŞÜKRÜ! 50 ₺"
+        precondition(PhoneMove.typing(phrase.decomposedStringWithCanonicalMapping, layout: turkishQ) == [.text(phrase)])
+        precondition(PhoneMove.typing("Çay\r\n“İyi”", layout: turkishQ) == [.text("Çay"), .enter, .text("\"İyi\"")])
+        precondition(PhoneMove.typing("Café", layout: us) == [.text("Café")])
+        precondition(PhoneMove.typing("Çay🧭", layout: turkishQ) == nil)
+        precondition(PhoneMove.typing("عربي", layout: .selected("ar-t-k0-osx")) == [.text("عربي")])
+        precondition(PhoneMove.typing("Привет", layout: .selected("ru-t-k0-osx")) == [.text("Привет")])
+        precondition(PhoneMove.typing("hello", layout: .screen) == nil)
+        precondition(!PhoneMove.tools(pixels: false, layout: .screen).contains { $0["name"] as? String == "type_text" })
+        let padTools = PhoneMove.tools(pixels: true, pad: true, layout: .screen).compactMap { $0["name"] as? String }
+        precondition(extra.isSubset(of: padTools) && !padTools.contains("type_text"))
+        precondition(us.refusal("Şükrü ş").contains("US keyboard doesn't have Ş ş."))
+        let prefix = String(repeating: "a", count: 119)
+        let chunks = PhoneMove.typing(prefix + "ışık", layout: turkishQ)
+        precondition(chunks == [.text(prefix), .text("ışık")])
+        precondition(chunks!.allSatisfy { FlightPolicy.supports($0, layout: turkishQ) })
+        precondition(PhoneMove.typing(String(repeating: "ü", count: 2001), layout: turkishQ) == nil)
         // A model once ended a call because it was done.
         precondition(PhoneMove.farewell("goodbye", heard: "Okay, goodbye."))
         precondition(!PhoneMove.farewell("Open Calculator", heard: "Open Calculator and work out 47 times 36."))

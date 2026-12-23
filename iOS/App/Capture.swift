@@ -15,7 +15,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     let videoQueue = DispatchQueue(label: "dive.display", qos: .userInitiated)
     let audioQueue = DispatchQueue(label: "dive.voice", qos: .userInteractive)
     private let audio = CaptureAudio()
-    private let fail: (String?) -> Void
+    private let fail: (String?, String?) -> Void
     private let lock = NSLock()
     private var sink: ((Data) -> Void)?
     private var current: CGImage?
@@ -44,7 +44,7 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     private let renderer = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
     private let space = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    init(pose: ScreenPose?, pcm: @escaping (Data) -> Void, fail: @escaping (String?) -> Void) {
+    init(pose: ScreenPose?, pcm: @escaping (Data) -> Void, fail: @escaping (String?, String?) -> Void) {
         shown = pose
         sink = pcm
         self.fail = fail
@@ -83,13 +83,20 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
             return true
         }
     }
-    private func finish(_ reason: String?) {
-        if invalidate() { fail(reason) }
+    private func finish(_ reason: String?, diagnostic: String? = nil) {
+        if invalidate() { fail(reason, diagnostic) }
+    }
+    // The owner's report may be shared. Keep only a fixed category and code.
+    private static func streamDiagnostic(_ error: NSError, domain: String, userStopped: Int) -> String? {
+        let screen = error.domain == domain
+        if screen && error.code == userStopped { return nil }
+        return (screen ? "SCStream " : "other stream error ") + String(error.code)
     }
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        let failure = error as NSError
-        let stopped = failure.domain == SCStreamErrorDomain && failure.code == SCStreamError.userStopped.rawValue
-        finish(stopped ? nil : "Screen sharing ended. Start again when you're ready.")
+        let diagnostic = Self.streamDiagnostic(error as NSError, domain: SCStreamErrorDomain,
+                                               userStopped: SCStreamError.userStopped.rawValue)
+        finish(diagnostic == nil ? nil : "Screen sharing ended. Start again when you're ready.",
+               diagnostic: diagnostic)
     }
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         guard live, sample.isValid else { return }
@@ -282,9 +289,11 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     /// What iOS shares on this phone, for the report. Numbers only.
     private var content: String?
     private var lastFrame: String?
+    private var streamError: String?
     var note: String? {
-        guard let content else { return nil }
-        return content + ((media?.note ?? lastFrame).map { " · frame " + $0 } ?? "")
+        guard let content else { return streamError }
+        let picture = content + ((media?.note ?? lastFrame).map { " · frame " + $0 } ?? "")
+        return picture + (streamError.map { " · " + $0 } ?? "")
     }
 
     func present() {
@@ -358,8 +367,12 @@ private final class PhoneMedia: NSObject, SCStreamOutput, SCStreamDelegate, @unc
                 config.width = Int(size.width)
                 config.height = Int(size.height)
             }
-            let output = PhoneMedia(pose: pose, pcm: pcm) { [weak self] message in
-                Task { @MainActor in self?.end(message) }
+            let output = PhoneMedia(pose: pose, pcm: pcm) { [weak self] message, diagnostic in
+                Task { @MainActor in
+                    guard let self, self.stage != .ended else { return }
+                    self.streamError = diagnostic
+                    self.end(message)
+                }
             }
             let stream = SCStream(filter: filter, configuration: config, delegate: output)
             media = output

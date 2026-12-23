@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d "${TMPDIR:-/tmp}/mobile-dive-session.XXXXXXXX")
+cp iOS/App/KeyboardLayouts.json "$work/"
 trap 'rm -rf "$work"' EXIT
 # Compile the actual event handler, input delivery and cursor fence with local
 # stand-ins for WebRTC and the phone. No screen sharing, login or network.
@@ -24,7 +25,7 @@ trap 'rm -rf "$work"' EXIT
  done
  echo '}'
 } > "$work/Return.swift"
-swiftc -swift-version 5 -parse-as-library iOS/App/{ReturnPlace,LaunchName,Channel,TaskMemory,TaskHistory,ScreenPose,ScreenPatch,ControlRecovery,Brain,SessionNotices,ScreenFrame,FlightPolicy,FlightOpening,FlightFault,OwnerAsk,ScreenScope,PilotAction}.swift Tests/Flight/Continuity.swift "$work/Resume.swift" "$work/Return.swift" "$work/Session.swift" -o "$work/check"
+swiftc -swift-version 5 -parse-as-library iOS/App/{ReturnPlace,LaunchName,Channel,TaskMemory,TaskHistory,ScreenPose,ScreenPatch,ControlRecovery,Brain,SessionNotices,ScreenFrame,TypingLayout,FlightPolicy,FlightOpening,FlightFault,OwnerAsk,ScreenScope,PilotAction}.swift Tests/Flight/Continuity.swift "$work/Resume.swift" "$work/Return.swift" "$work/Session.swift" -o "$work/check"
 "$work/check"
 swiftc -swift-version 5 -parse-as-library iOS/App/{Brain,SessionNotices}.swift Tests/Flight/Notices.swift -o "$work/notices"
 "$work/notices"
@@ -33,5 +34,5 @@ swiftc -swift-version 5 -parse-as-library iOS/App/{Brain,SessionNotices}.swift T
  sed -n '/^    private func ready(_ id:UUID)/,/^    private func tick(_ id:UUID)/p' iOS/App/FlightLive.swift | sed '$d'
  echo '}'
 } > "$work/Recovery.swift"
-swiftc -swift-version 5 -parse-as-library iOS/App/{ReturnPlace,LaunchName,Channel,TaskMemory,ControlRecovery,FlightPolicy,FlightOpening,Brain,SessionNotices,ScreenPose}.swift "$work/Recovery.swift" -o "$work/recovery"
+swiftc -swift-version 5 -parse-as-library iOS/App/{ReturnPlace,LaunchName,Channel,TaskMemory,ControlRecovery,TypingLayout,FlightPolicy,FlightOpening,Brain,SessionNotices,ScreenPose}.swift "$work/Recovery.swift" -o "$work/recovery"
 "$work/recovery"

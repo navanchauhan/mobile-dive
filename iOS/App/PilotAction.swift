@@ -47,6 +47,7 @@ struct PilotCursor {
     let area: CGRect
     let allowsPinch: Bool
     private(set) var point: CGPoint?
+    var holding: Bool { contact != nil }
     private var contact: (start: CGPoint, began: TimeInterval)?
 
     init(width: Int, height: Int, area: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1), allowsPinch: Bool = false) {

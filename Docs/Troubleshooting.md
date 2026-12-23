@@ -30,9 +30,15 @@ If your VPN app can return `10.7.0.1` to this iPhone, Mobile Dive notices, uses 
 | sing-box 1.12 or later | Add `"loopback_address": ["10.7.0.1"]` to the `tun` inbound ([documentation](https://sing-box.sagernet.org/configuration/inbound/tun/)) |
 | Clash Mi and other mihomo apps | Add `loopback-address: [10.7.0.1]` under `tun:` ([example](https://github.com/StikDebug/StikDebug/blob/main/loopback.yaml)) |
 | Surge 5.23 or later | In Enhanced Mode, add `10.7.0.1/32` to `tun-included-routes` and `10.7.0.1 = reflect` under `[IP Rewrite]` ([documentation](https://manual.nssurge.com/features/ip-rewrite.html)) |
-| Shadowrocket | Settings → Other → Include Route 10.7.0.1/32, then reconnect |
+| Shadowrocket 2.2.91 to 2.2.93 | Settings → Misc (or Other) → Include Route 10.7.0.1/32, then reconnect. [Missing in 2.2.94](#shadowrocket-2294) |
 
 These settings come from each app’s documentation or from other on-device tools. We haven’t tested every app. Other VPNs, including Tailscale and most commercial ones, don’t offer this and will be replaced during a session.
+
+### Shadowrocket 2.2.94
+
+People report that the Include Route switch is gone in 2.2.94. TUN Included Routes in a configuration doesn’t replace it. [Others found](https://github.com/nikiz24/shadowrocket-sidestore-rules) that the switch is needed either way, and that a list with only `10.7.0.1/32` leaves out the route to the internet. Remove it if you added it.
+
+We don’t know another way in this version. Leave Shadowrocket as it was and Mobile Dive uses its own VPN during a call. Reconnect Shadowrocket afterward. If you can only reach OpenAI through a VPN, use one of the other apps above.
 
 ## Read a report
 
@@ -47,7 +53,7 @@ A report has fixed words and numbers only. It never contains names, addresses, a
 | `renew-route` | The connection stalled, so Mobile Dive opened a new one |
 | `ready · connected ok port 58104` | The secure connection opened |
 | `Screens` | On a phone with two screens: how many, which is lit, its size and how it is turned |
-| `Shared picture` | On a phone with two screens: the size iOS gave for the shared content, the newest frame and the part Mobile Dive used. Sizes and turns only |
+| `Shared picture` | On a phone with two screens: the size iOS gave for the shared content, the newest frame and the part Mobile Dive used. Sizes and turns only. `SCStream` with a number is iOS’s own code for why sharing ended |
 | `Call` | How long the call ran, with counts of taps, app switches and errors from Skydive |
 | `skydive-said · limit_exceeded backlog` | Skydive reported an error. The first word is its own name for it, the second is what Mobile Dive made of it |
 

@@ -8,6 +8,12 @@ The 11-inch M4 iPad Air has a 2360 × 1640 display. At the 1536-pixel long-edge 
 
 Under **Settings → Appearance**, **System** follows the device setting. **Paper** and **Night** override the appearance for Mobile Dive. Changing this preference does not change other apps or the shared display settings. The app includes local copies of Abril Fatface, EB Garamond and Carlito with their SIL Open Font Licenses in iOS/App/Fonts.
 
+## Keyboard layouts in build 34
+
+Before a call, open **Settings → Keyboard** in Mobile Dive and select the layout that matches the iPad’s hardware keyboard. The default is US. The selection applies to both Skydive and Mix. It does not change iPadOS settings. If the layout is missing, choose **On-screen keyboard** and make sure the keys are visible. A connected Magic Keyboard can hide them.
+
+For a physical check, use a blank, non-sensitive test field. Ask for a short sample with accents and punctuation from your layout. Check the exact result, including after a rotation or reconnect. If typing stopped midway, inspect the field before requesting any additional input. The simulator tests use synthetic input and cannot validate a physical keyboard.
+
 ## Task memory and continuation
 
 Once setup is complete, open **Task memory** beside **Settings**. Enter a short objective, current goal, constraints, corrections, facts, confirmed outcomes and remaining work as needed. **Save** keeps these owner-written notes locally. Enter a new instruction and choose **Start with notes** or **Resume with new instruction** to share them with the selected backend through the ordinary call flow. Normal Start and Start with notes open Home once. Resume never presses Home. After sharing, switch directly from Mobile Dive to the intended full-screen app. The new instruction is sent once after a fresh foreground check and a new usable frame in the current orientation. The owner must explicitly request any further work. Normal Start, including the shortcut, creates a new task when sharing starts. Cancelling the picker leaves the existing slot intact.

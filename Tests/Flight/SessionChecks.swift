@@ -54,6 +54,63 @@ import CoreText
             let got=await test.drained(expected.count)
             precondition(got==expected && !test.ended,"\(got)")
         }
+        // A long text goes in pieces, and stops when the view changes under it.
+        for cut in [false, true] {
+            let long=TestSession()
+            long.present()
+            var pieces=[Gesture]()
+            long.perform={pieces.append($0);if cut {long.fence()};return true}
+            let words=String(repeating:"dive ",count:60)
+            try await long.message(["type":"computer.commands","updates":[command("long",["type":"computer.text","text":words])]])
+            precondition(long.receipts["long"]?["status"] as? String==(cut ? "failed":"succeeded"))
+            precondition(pieces.count==(cut ? 1:3))
+            // A repeated command ID must not retype even a partially delivered prefix.
+            long.present()
+            try await long.message(["type":"computer.commands","updates":[command("long",["type":"computer.text","text":words])]])
+            precondition(pieces.count==(cut ? 1:3))
+        }
+        // A move changes only the virtual cursor. If it fails, the next
+        // click needs its own coordinates and a recent frame.
+        for (stale, explicit, refresh) in [(false,true,false), (false,false,false),
+                                           (true,true,false), (true,true,true)] {
+            let point=TestSession()
+            point.present()
+            var hits=0
+            point.perform={_ in hits+=1;return true}
+            let seed=command("seed",["type":"computer.move","x":100,"y":200])
+            try await point.message(["type":"computer.commands","updates":[seed]])
+            precondition(point.cursor.point != nil)
+            if stale {point.sentAt=point.now-3}
+            let move=command("move",["type":"computer.move","x":stale ? 200:9000,"y":300])
+            let tap=command("tap",explicit ? click:["type":"computer.click"])
+            if refresh {
+                try await point.message(["type":"computer.commands","updates":[move]])
+                point.present()
+                try await point.message(["type":"computer.commands","updates":[tap]])
+            } else {
+                try await point.message(["type":"computer.commands","updates":[move,tap]])
+            }
+            let allowed=explicit && (!stale || refresh)
+            precondition(point.receipts["move"]?["status"] as? String=="failed")
+            precondition(point.receipts["tap"]?["status"] as? String==(allowed ? "succeeded":"failed"))
+            precondition(hits==(allowed ? 1:0))
+        }
+        // Keep the existing failure fence for typing, interrupted drags and replays.
+        let bad=command("bad",["type":"computer.move","x":9000,"y":300])
+        let hold=command("hold",["type":"computer.hold","from":["x":100,"y":200]])
+        let type=command("type",["type":"computer.text","text":"test"])
+        let tap=command("tap",click)
+        for batch in [[bad,type],[hold,bad,tap],[bad,command("bad",click),type],
+                      [bad,command("partial",["type":"computer.click","x":360])],
+                      [bad,command("relative",["type":"computer.click","x":["relative":2],"y":230])]] {
+            let point=TestSession()
+            point.present()
+            point.perform={_ in preconditionFailure("unexpected input")}
+            try await point.message(["type":"computer.commands","updates":batch])
+            precondition(point.receipts["bad"]?["status"] as? String=="failed")
+            precondition(point.sentAt==0 && point.cursor.point==nil)
+        }
+        print("Passed rejected moves, absolute clicks, missing coordinates and stale frames")
         test.present()
         try await send([
             command("address",["type":"computer.click","x":360,"y":1100]),

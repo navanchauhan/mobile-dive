@@ -15,6 +15,13 @@ import Foundation
     }
 
     static func main() async throws {
+        let info = [NSLocalizedDescriptionKey: "private sample"]
+        func diagnostic(_ domain: String, _ code: Int) -> String? {
+            Media.streamDiagnostic(NSError(domain: domain, code: code, userInfo: info), domain: "screen", userStopped: -1)
+        }
+        check(diagnostic("screen", -1) == nil, "owner stop is not a failure")
+        check(diagnostic("screen", -2) == "SCStream -2", "screen error keeps only its code")
+        check(diagnostic("private domain", -1) == "other stream error -1", "same code from another domain")
         poses()
         plans()
         pictures()
@@ -40,6 +47,15 @@ import Foundation
         let resumed = PilotInstructions(width: 1536, height: 1068, pad: true, earlier: "{}").text
         check(fresh.contains("Start at Home") && !resumed.contains("Start at Home"), "fresh session only")
         check(resumed.contains("Stay on the current screen") && !resumed.contains("Afterwards open that app"), "continuation")
+        // A layout changes text entry, never the continuation or gesture instructions.
+        for id in ["tr-t-k0-osx-qwerty-var", TypingLayout.screen.id] {
+            UserDefaults.standard.register(defaults: [TypingLayout.preference: id])
+            let prompt = PilotInstructions(width: 1536, height: 1068, pad: true, earlier: "{}").text
+            check(prompt.contains(TypingLayout.selected(id).instructions), "keyboard on rejoin")
+            check(prompt.contains("Stay on the current screen") && !prompt.contains("Start at Home"), "layout with continuation")
+            check(prompt.contains(PilotCursor.pinchPrefix) && prompt.contains(PilotCursor.holdPrefix), "layout with iPad gestures")
+        }
+        UserDefaults.standard.register(defaults: [TypingLayout.preference: TypingLayout.defaultID])
         check(PilotInstructions(width: 706, height: 1536).text.contains("portrait iPhone"), "iPhone prompt")
         check(!PilotInstructions(width: 706, height: 1536).text.contains(PilotCursor.pinchPrefix), "iPhone unchanged")
         check(PinchDirection.zoomIn.scale == 2 && PinchDirection.zoomOut.scale == 0.5, "bounded pinch scales")

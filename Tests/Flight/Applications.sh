@@ -48,6 +48,25 @@ mod tests {
             assert!(resolve(&listed(vec![a]),"Tide Guide").is_none());
         }
     }
+    #[test] fn unavailable_read_recovers_once() {
+        let mut attempts = vec![];
+        let list = requested_list(|budget| {
+            attempts.push(budget);
+            if attempts.len() == 1 { None }
+            else { Some(listed(vec![record("com.example.tide","Tide Guide","User")])) }
+        }).unwrap();
+        assert_eq!(attempts, [2200, 1000]);
+        assert_eq!(resolve(&list, "Tide Guide").as_deref(), Some("com.example.tide"));
+    }
+    #[test] fn unavailable_read_is_bounded_and_empty_list_is_final() {
+        let mut attempts = 0;
+        assert!(requested_list(|_| { attempts += 1; None }).is_none());
+        assert_eq!(attempts, 2);
+        attempts = 0;
+        let list = requested_list(|_| { attempts += 1; Some(vec![]) }).unwrap();
+        assert_eq!(attempts, 1);
+        assert!(resolve(&list, "Missing").is_none());
+    }
     #[test] fn missing_and_malformed_rows(){
         let bad=vec![Value::String("not an app".into()),Value::Dictionary(plist::Dictionary::new()),record("","Calendar","System")];
         assert!(resolve(&listed(bad),"Calendar").is_none());

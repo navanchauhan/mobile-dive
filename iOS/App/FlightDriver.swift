@@ -190,7 +190,8 @@ final class FlightDriver:@unchecked Sendable {
         await issueTracked(input,app:app,before:before,display:display).0
     }
     func issueTracked(_ input:Gesture,app:String?,before:TimeInterval,display:ScreenPose?)async ->(Delivery,Int32?) {
-        guard FlightPolicy.supports(input) else {return (.changed,nil)}
+        let layout = TypingLayout.current
+        guard FlightPolicy.supports(input, layout: layout) else {return (.changed,nil)}
         return await serial { [self] in
             guard !stopped,let d=link.device,ProcessInfo.processInfo.systemUptime<before else {return (.changed,nil)}
             // Compare on the input queue so a rotation during dispatch
@@ -218,7 +219,9 @@ final class FlightDriver:@unchecked Sendable {
             case let .drag(x,y,a,b,t):
                 let from=spot(CGPoint(x:x,y:y)),to=spot(CGPoint(x:a,y:b))
                 p=rr_device_swipe(d,from.x,from.y,to.x,to.y,UInt32(t*1000))
-            case let .text(text):p=rr_device_type(d,text)
+            case let .text(text):
+                guard let strokes = layout.strokes(for: text) else { return (.changed,nil) }
+                p = strokes.withUnsafeBufferPointer { rr_device_type_layout(d, $0.baseAddress, $0.count) }
             case .enter:p=rr_device_type(d,"\n")
             case .erase:p=rr_device_type(d,"\u{8}")
             case .home:p=rr_device_button(d,"home")

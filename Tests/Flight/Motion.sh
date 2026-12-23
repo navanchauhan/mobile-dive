@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 w=$(mktemp -d)
 trap 'rm -rf "$w"' EXIT
+cp iOS/App/KeyboardLayouts.json "$w/"
 cat >"$w/Pinch.swift" <<'SWIFT'
 import Foundation
 private var swipes = [(Double,Double,Double,Double,UInt32)](), taps = [CGPoint]()
@@ -24,6 +25,11 @@ func rr_device_swipe(_ d:Int,_ x:Double,_ y:Double,_ a:Double,_ b:Double,_ t:UIn
 func rr_device_activate(_ d:Int,_ s:String)->UnsafeMutablePointer<CChar>? {
     precondition(s=="fixture")
     return strdup(accepted ? #"{"ok":true,"pid":42}"# : #"{"ok":false,"pid":42}"#)
+}
+private var typed = [[UInt16]]()
+func rr_device_type_layout(_ d:Int,_ codes:UnsafePointer<UInt16>?,_ count:Int)->UnsafeMutablePointer<CChar>? {
+    typed.append(Array(UnsafeBufferPointer(start: codes, count: count)))
+    return strdup(#"{"ok":true}"#)
 }
 func rr_device_type(_ d:Int,_ s:String)->UnsafeMutablePointer<CChar>? {fatalError("unexpected typing")}
 func rr_device_button(_ d:Int,_ s:String)->UnsafeMutablePointer<CChar>? {fatalError()}
@@ -82,10 +88,17 @@ cat >>"$w/Pinch.swift" <<'SWIFT'
             precondition((receipt == .sent) == success && pid == (success ? 42:nil))
         }
         precondition(releases==23)
+        UserDefaults.standard.register(defaults: [TypingLayout.preference: "tr-t-k0-osx-qwerty-var"])
+        await send(.sent,d.pose,.text("iİıI"))
+        await send(.changed,pose(0),.text("iİıI"))
+        await send(.changed,d.pose,.text("iİıI🧭"))
+        await send(.changed,d.pose,.text("[[skydive:zoom:in:100:200]]"))
+        precondition(typed == [[0x34,0x134,0x0C,0x10C]] && releases == 24)
+        print("PASS Turkish Q at the native boundary, rotated layout, partial text and reserved commands refused")
         print("PASS activation PID accepted only on success")
         print("PASS FlightDriver.issue with simulated native boundary. Both directions in 4 rotations, cancelled, expired, changed or missing pose, invalid center and uncertain delivery. 21 calls and 21 releases including tap, long press and drag. No typing or retry.")
     }
 }
 SWIFT
-swiftc -swift-version 5 -parse-as-library iOS/App/{LaunchName,Channel,FlightPolicy,ScreenPose,TapReceipt}.swift "$w/Pinch.swift" -o "$w/check"
+swiftc -swift-version 5 -parse-as-library iOS/App/{LaunchName,Channel,TypingLayout,FlightPolicy,ScreenPose,TapReceipt}.swift "$w/Pinch.swift" -o "$w/check"
 "$w/check"

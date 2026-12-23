@@ -150,3 +150,9 @@ Quick models took more steps, so whole requests took about as long. On an iPhone
 ## 1.0 (27) No fixed length
 
 Calls used to end after ten minutes. Offline, the app's own code now ends a call after 120 quiet seconds, keeps one with a request every 100 seconds open for three simulated hours, and renews the route once a minute. The route extension's code, run on a Mac with a two-second lease, ended after two seconds without its app and stayed up while it was asked. Not checked on a phone: a call longer than ten minutes, and how long Skydive itself allows.
+
+## Keyboards and small fixes, after 1.0 (27)
+
+The key maps come from Unicode CLDR and describe older OS X keyboards. `Tools/keyboard-check.swift` ran each one through the layout files in the iOS 27.2 simulator. 89 of 134 matched completely. 19 differed on more than a tenth of their keys and were left out, among them Estonian, Lithuanian, Macedonian and Urdu. The other 26 lost only the keys that differ. Not checked: typing on a real iPhone with another keyboard, keys that sit differently on ISO keyboards such as `<` and `^`, and whether the on-screen keyboard shows during a call.
+
+Offline tests cover a click after a rejected pointer move, one retry of the app list, a 333 ms burst from the microphone and the reason iOS gives when sharing ends. None of these was tried in a call.
