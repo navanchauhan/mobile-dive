@@ -23,6 +23,8 @@ def verify(b,identifier):
                        or path.suffix in ('.trustcache', '.cryptex_info', '.root_hash')
                        for path in b.rglob('*'))
         if b == root:
+            if int(i['CFBundleVersion']) >= 30:
+                assert i['ITSAppUsesNonExemptEncryption'] is False
             assert i['UIRequiresFullScreen']
             assert i['UISupportedInterfaceOrientations']==['UIInterfaceOrientationPortrait']
             assert set(i['UISupportedInterfaceOrientations~ipad'])=={
