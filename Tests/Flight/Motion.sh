@@ -21,7 +21,10 @@ func rr_device_swipe(_ d:Int,_ x:Double,_ y:Double,_ a:Double,_ b:Double,_ t:UIn
     swipes.append((x,y,a,b,t))
     return strdup(#"{"ok":true}"#)
 }
-func rr_device_activate(_ d:Int,_ s:String)->UnsafeMutablePointer<CChar>? {fatalError()}
+func rr_device_activate(_ d:Int,_ s:String)->UnsafeMutablePointer<CChar>? {
+    precondition(s=="fixture")
+    return strdup(accepted ? #"{"ok":true,"pid":42}"# : #"{"ok":false,"pid":42}"#)
+}
 func rr_device_type(_ d:Int,_ s:String)->UnsafeMutablePointer<CChar>? {fatalError("unexpected typing")}
 func rr_device_button(_ d:Int,_ s:String)->UnsafeMutablePointer<CChar>? {fatalError()}
 final class Driver {
@@ -31,7 +34,7 @@ final class Driver {
     var pose:ScreenPose?
     func serial<T>(_ f:()->T) async ->T {f()}
 SWIFT
-sed -n '/^    enum Delivery /p; /^    func issue(_ input:/,/^    }$/p' iOS/App/FlightDriver.swift >>"$w/Pinch.swift"
+sed -n '/^    enum Delivery /p; /^    func issueTracked(_ input:/,/^    }$/p; /^    func issue(_ input:/,/^    }$/p' iOS/App/FlightDriver.swift >>"$w/Pinch.swift"
 cat >>"$w/Pinch.swift" <<'SWIFT'
 }
 @main struct Test {
@@ -73,6 +76,13 @@ cat >>"$w/Pinch.swift" <<'SWIFT'
         accepted=false
         await send(.uncertain,d.pose)
         precondition(calls.count==9 && taps.count==4 && swipes.count==8 && releases==21)
+        for success in [true,false] {
+            accepted=success
+            let (receipt,pid)=await d.issueTracked(.open("App"),app:"fixture",before:.infinity,display:nil)
+            precondition((receipt == .sent) == success && pid == (success ? 42:nil))
+        }
+        precondition(releases==23)
+        print("PASS activation PID accepted only on success")
         print("PASS FlightDriver.issue with simulated native boundary. Both directions in 4 rotations, cancelled, expired, changed or missing pose, invalid center and uncertain delivery. 21 calls and 21 releases including tap, long press and drag. No typing or retry.")
     }
 }

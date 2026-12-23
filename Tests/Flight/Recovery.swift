@@ -39,7 +39,7 @@ class Feed {
     var phase=State.live,now=4.0,lastContext=0.0,changed=0.0,pid:Int32=42,revision:UInt64=1
     var capture:Capture?=Capture(),driver:FlightDriver?=FlightDriver(),tunnel:Route?=Route(),session:Feed?=Feed()
     var retiredReads=[String:Int](),link:Report?=Report()
-    var lastApp:String?,stranger:Int32?,stuck=false,switches=0
+    var lastApp=ReturnPlace(),foregroundSample=0.0,resumeGate=ResumeGate(),needsInstruction=false,status="",stranger:Int32?,stuck=false,switches=0
     var monitor:Task<Void,Never>?, pending=false,arriving=0.0,recovery=ControlRecovery(),recoveryCount=0,messages=[SessionNotices.Event]()
     lazy var notices=SessionNotices{self.messages.append($0)}
     var ask:Int?,voice=Voice(),level:Float=0,askedAt=0.0,renewedAt=0.0
@@ -81,12 +81,13 @@ class Feed {
         // Coming to Mobile Dive to answer isn't that.
         let own=ProcessInfo.processInfo.processIdentifier
         t.arriving=0
-        t.lastApp="a.b"
+        t.lastApp.opened("a.b",pid:51,at:11.8)
+        t.adopt(FlightScene(ok:true,pid:51),since:11.9)
         t.adopt(FlightScene(ok:true,pid:own),since:12)
         t.adopt(FlightScene(ok:true,pid:51),since:12)
-        precondition(t.lastApp=="a.b")
+        precondition(t.lastApp.target(at:t.now)?.bundle=="a.b")
         t.adopt(FlightScene(ok:true,pid:52),since:12)
-        precondition(t.lastApp==nil)
+        precondition(t.lastApp.destination == .unknown)
         // A stale answer that stays after an app was opened is reported once.
         t.stranger=52;t.switches=1
         t.adopt(FlightScene(ok:true,pid:52),since:12)

@@ -13,10 +13,18 @@ trap 'rm -rf "$work"' EXIT
 } > "$work/Session.swift"
 {
  sed '$d' Tests/Flight/Resume.swift
- sed -n '/^    private func tryResume(/,/^    }$/p; /^    private func approveMotion(/,/^    }$/p' iOS/App/FlightLive.swift
+ sed -n '/^    private func requireSelection(/,/^    }$/p; /^    private func tryResume(/,/^    }$/p; /^    private func approveMotion(/,/^    }$/p' iOS/App/FlightLive.swift
  echo '}'
 } > "$work/Resume.swift"
-swiftc -swift-version 5 -parse-as-library iOS/App/{LaunchName,Channel,TaskMemory,TaskHistory,ScreenPose,ScreenPatch,ControlRecovery,Brain,SessionNotices,ScreenFrame,FlightPolicy,FlightOpening,FlightFault,OwnerAsk,ScreenScope,PilotAction}.swift Tests/Flight/Continuity.swift "$work/Resume.swift" "$work/Session.swift" -o "$work/check"
+{
+ cat Tests/Flight/Return.swift
+ echo 'private extension Probe {'
+ for method in resumeTask openTask tryResume dial allow choose reply requireSelection goBack dropped connected home ready mediaReady adopt; do
+   sed -n "/^    .*func $method(/,/^    }$/p" iOS/App/FlightLive.swift | sed 's/any PhoneCall/PhoneCall/g'
+ done
+ echo '}'
+} > "$work/Return.swift"
+swiftc -swift-version 5 -parse-as-library iOS/App/{ReturnPlace,LaunchName,Channel,TaskMemory,TaskHistory,ScreenPose,ScreenPatch,ControlRecovery,Brain,SessionNotices,ScreenFrame,FlightPolicy,FlightOpening,FlightFault,OwnerAsk,ScreenScope,PilotAction}.swift Tests/Flight/Continuity.swift "$work/Resume.swift" "$work/Return.swift" "$work/Session.swift" -o "$work/check"
 "$work/check"
 swiftc -swift-version 5 -parse-as-library iOS/App/{Brain,SessionNotices}.swift Tests/Flight/Notices.swift -o "$work/notices"
 "$work/notices"
@@ -25,5 +33,5 @@ swiftc -swift-version 5 -parse-as-library iOS/App/{Brain,SessionNotices}.swift T
  sed -n '/^    private func ready(_ id:UUID)/,/^    private func tick(_ id:UUID)/p' iOS/App/FlightLive.swift | sed '$d'
  echo '}'
 } > "$work/Recovery.swift"
-swiftc -swift-version 5 -parse-as-library iOS/App/{LaunchName,Channel,ControlRecovery,FlightPolicy,FlightOpening,Brain,SessionNotices,ScreenPose}.swift "$work/Recovery.swift" -o "$work/recovery"
+swiftc -swift-version 5 -parse-as-library iOS/App/{ReturnPlace,LaunchName,Channel,TaskMemory,ControlRecovery,FlightPolicy,FlightOpening,Brain,SessionNotices,ScreenPose}.swift "$work/Recovery.swift" -o "$work/recovery"
 "$work/recovery"

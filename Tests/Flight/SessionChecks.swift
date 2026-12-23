@@ -37,6 +37,7 @@ import CoreText
         precondition(mic.step(at:32,lastAudio:12.5) == .reclaim && mic.step(at:33,lastAudio:12.5) == .lost)
         let fixture = sample([("apple.com",0.08),("MacBook Pro",0.14),("Buy",0.18),
                               ("Learn more",0.38),("Search or enter website",0.86)],light:true)
+        try await ReturnChecks.run(fixture)
         let test = TestSession()
         test.frame=fixture
         precondition(ScreenFrame.hasContrast(fixture))
@@ -107,6 +108,7 @@ import CoreText
         let home:[String:Any]=["type":"computer.press","key":"home"]
         let old=test.revision
         try await send([command("home",home),command("early",click)],["succeeded","failed"])
+        precondition(test.lastApp.destination == .home)
         precondition(driver.reads==0 && test.revision==old+1 && test.arriving>test.now && test.sentAt==0)
         test.pump()
         try await send([command("landed",click)],["succeeded"])
@@ -405,10 +407,10 @@ final class TestDriver {
     var last:Gesture?
     enum Outcome {case changed,uncertain,sent}
     var reads=0,attempts=0,result=Outcome.sent,times=[Double]()
-    func issue(_ c:Gesture,app:String?,before:Double,display:Int?)async->Outcome {
+    func issueTracked(_ c:Gesture,app:String?,before:Double,display:Int?)async->(Outcome,Int32?) {
         last=c
         onIssue?()
-        attempts+=1;times.append(ProcessInfo.processInfo.systemUptime);return result
+        attempts+=1;times.append(ProcessInfo.processInfo.systemUptime);return (result,nil)
     }
     func resolve(_ name:String)async->String?{nil}
     func current()async->FlightScene?{ reads+=1;return FlightScene(ok:true,pid:42) }
@@ -446,7 +448,7 @@ final class TestSession {
     var onError:((FlightFault?)->Void)?
     var onTrouble:((String)->Void)?
     var onHangup:(()->Void)?,onAsk:((OwnerAsk) async->Bool)?,onAsked:((OwnerAsk)->Void)?
-    var lastApp:String?
+    var lastApp=ReturnPlace()
     var line=CallLine(),asked:(id:UUID,yes:Bool?)?,withdrawn=false,hungUp=0,reviews=0
     struct Peek {func asking(){}}
     let peek=Peek()

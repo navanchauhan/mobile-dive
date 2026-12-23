@@ -4,7 +4,7 @@ import SwiftUI
 struct TaskPage: View {
     @ObservedObject var model: FlightLive
     let close: () -> Void
-    let resume: (UUID, String) -> Void
+    let resume: (UUID, String, Bool) -> Void
     @State private var task: TaskRecord?
     @State private var notes = TaskNotes()
     @State private var step = ""
@@ -21,7 +21,7 @@ struct TaskPage: View {
     private func save(start: Bool) {
         do {
             let id = try model.saveTask(notes, id: task?.id, evidence: review)
-            if start { resume(id, step); return }
+            if start { resume(id, step, task == nil); return }
             task = try model.savedTask()
             review = nil
             saved = true
@@ -56,6 +56,7 @@ struct TaskPage: View {
                             .disabled(!canResume).accessibilityIdentifier("task.resume")
                     } footer: {
                         Text("Review the screen first. This starts a new call with normal sharing consent and sends your notes and instruction to \(model.brain.name). Past approvals never apply.")
+                        if task != nil { Text("After sharing, switch directly to the app you want to continue in.") }
                     }
                     Section {
                         TextField("Original objective", text: $notes.original).accessibilityIdentifier("task.original")

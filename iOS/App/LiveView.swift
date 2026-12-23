@@ -10,7 +10,7 @@ struct LiveView: View {
     @Environment(\.scenePhase) private var scene
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var taskStart: (UUID, String)?
+    @State private var taskStart: (UUID, String, Bool)?
     @State private var sheet: Panel?
     @State private var page: AuthorizationPage?
     @State private var afterSheet: SettingsStep?
@@ -128,8 +128,8 @@ struct LiveView: View {
             Group {
                 switch panel {
                 case .memory:
-                    TaskPage(model: model, close: { sheet = nil }) { id, step in
-                        taskStart = (id, step)
+                    TaskPage(model: model, close: { sheet = nil }) { id, step, newTask in
+                        taskStart = (id, step, newTask)
                         sheet = nil
                     }
                 case .settings:
@@ -405,7 +405,7 @@ struct LiveView: View {
 
     @ViewBuilder private var action: some View {
         if live && model.ask == nil {
-            if model.needsInstruction { Text("Reconnected. Type the next step to continue.").font(.callout) }
+            if said != nil && !model.status.isEmpty { Text(model.status).font(.callout) }
             answering
             Button("Pause and save progress", action: model.pauseTask).accessibilityIdentifier("flight.pause")
         }
@@ -493,7 +493,7 @@ struct LiveView: View {
             idle, !showTest, page == nil
         else { return }
         if let start, !guided, model.signedIn, setup.paired {
-            model.resumeTask(start.0, step: start.1)
+            model.resumeTask(start.0, step: start.1, newTask: start.2)
             return
         }
         switch action {

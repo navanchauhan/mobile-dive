@@ -4,7 +4,7 @@ import Combine
 import AVFAudio
 
 /// The phone owns all stages. No remote input is accepted until the owner
-/// has shared both tracks and iOS has finished switching to the Home Screen.
+/// has shared both tracks and a fresh foreground screen is available.
 @MainActor final class FlightLive: ObservableObject {
     let account=GlideAccount()
     private let desk = NoticeDesk()
@@ -45,8 +45,11 @@ import AVFAudio
     private var lineUp=0.0
     private var stuck=false
     private let microphone=MicRoute()
-    /// The app Skydive opened last, while it is still the one in front.
-    private var lastApp:String?
+    private var lastApp=ReturnPlace()
+    private var returning:UUID?
+    private var expectedPID:Int32?
+    private var foregroundSample=0.0
+    private var continuing=false
     private var link:FlightPath?
     private var restoreData=false
     private var connector:FlightConnector?
@@ -106,12 +109,12 @@ import AVFAudio
         guard phase == .idle, signedIn, app.isProtectedDataAvailable, notes.valid else { throw TaskStore.Problem.invalid }
         return try taskStore.save(notes, scope:taskScope, id:id, evidence:evidence)
     }
-    func resumeTask(_ id:UUID, step:String) {
+    func resumeTask(_ id:UUID, step:String, newTask:Bool) {
         guard phase == .idle, let task=try? savedTask(),task.id==id,task.unresolved==0 else {return}
         var gate=ResumeGate()
         gate.interrupt(at:now)
         guard gate.request(step,at:now) else {return}
-        start(task:id,gate:gate)
+        start(task:id,gate:gate,continuation:!newTask)
     }
     func pauseTask() {
         guard phase == .live else {return}
@@ -135,18 +138,27 @@ import AVFAudio
         finish(.session("Task memory is unavailable. Check the last action before starting again."),code:"task-memory")
     }
     private func tryResume(_ id:UUID, service:any PhoneCall) {
-        guard resumeGate.waiting,session===service,ready(id),let capture,let frame=capture.latestFrame,
+        guard resumeGate.waiting,!needsInstruction,returning==nil,session===service,ready(id),let capture,let frame=capture.latestFrame,
               let driver,driver.pose==capture.pose,(!FlightDevice.isPad || capture.pose != nil),
-              pid>0,pid != ProcessInfo.processInfo.processIdentifier,now-lastContext<1.5,
-              now-observedFrame<2,observedFrame<=capture.lastFrameAt,ScreenFrame.hasContrast(frame),let book,book.matchesScope,
-              let words=resumeGate.take(frame:observedFrame,foreground:lastContext,changed:changed,valid:service.alive)
-        else {return}
+              pid>0,pid != stranger,pid != ProcessInfo.processInfo.processIdentifier,now-lastContext<1.5,
+              now-foregroundSample<1.5,!pending,
+              now-observedFrame<2,observedFrame<=capture.lastFrameAt,ScreenFrame.hasContrast(frame),let book,book.matchesScope,book.record.unresolved==0,!book.record.awaitingApproval,
+              foregroundSample>max(changed,resumeGate.after),now-changed>0.55,
+              observedFrame>changed,service.alive else {return}
+        if let expectedPID,expectedPID != pid {
+            requireSelection()
+            return
+        }
+        guard let words=resumeGate.take(frame:observedFrame,foreground:foregroundSample,changed:changed,valid:true) else {return}
+        expectedPID=nil
         service.fence()
         guard service.say(words) else {
             resumeGate.interrupt(at:now);needsInstruction=true
+            status="Enter the next step again."
             notices.issue("Open Mobile Dive and enter the next step again.")
             return
         }
+        service.arm()
         book.typed(words)
         askedAt=now; needsInstruction=false; status=""
     }
@@ -195,9 +207,14 @@ import AVFAudio
         desk.withdraw()
     }
     @discardableResult func reply(_ words:String)->Bool {
-        if resumeGate.waiting {
-            guard phase == .live, needsInstruction, app.applicationState == .active,
-                  resumeGate.request(words,at:now) else {return false}
+        if resumeGate.waiting || app.applicationState == .active {
+            guard phase == .live, app.applicationState == .active,ask==nil,
+                  !resumeGate.waiting || needsInstruction else {return false}
+            var gate=resumeGate
+            if !gate.waiting {gate.interrupt(at:now)}
+            guard gate.request(words,at:now) else {return false}
+            resumeGate=gate
+            voice.stop()
             needsInstruction=false;askedAt=now
             status="Waiting for a fresh screen…"
             goBack()
@@ -207,16 +224,44 @@ import AVFAudio
         book?.typed(words)
         askedAt=now
         voice.stop()
-        goBack()
         return true
     }
-    /// Back to where Skydive was working, once the owner has answered here.
+    private func requireSelection(){
+        lastApp=ReturnPlace();expectedPID=nil
+        if resumeGate.waiting {
+            resumeGate.interrupt(at:now)
+            needsInstruction=true
+            status="The app changed. Type a new step, then switch to the app you want."
+            notices.issue("The app changed. Return to Mobile Dive to enter a new step.")
+        }
+    }
+    /// Only a receipt matched to the previous foreground can authorize a
+    /// return. Never use Home to leave Mobile Dive or retry a failed launch.
     private func goBack(){
-        guard phase == .live,app.applicationState == .active,let driver else {return}
-        let place=lastApp,id=ticket
+        guard phase == .live,app.applicationState == .active,let driver,let service=session else {return}
+        status=ResumeGate.selectionPrompt
+        guard let target=lastApp.target(at:now),!recovery.paused,!pending else {return}
+        let id=ticket,attempt=UUID()
+        returning=attempt
         Task {
-            guard self.ticket==id,self.phase == .live,self.driver===driver else {return}
-            _=await driver.issue(place==nil ? .home:.open("App"),app:place,before:now+3)}
+            defer {if self.returning==attempt {self.returning=nil}}
+            let front=await driver.current()
+            guard self.returning==attempt,self.ticket==id,self.phase == .live,self.driver===driver,
+                  self.session===service,self.app.applicationState == .active,self.app.isProtectedDataAvailable,
+                  self.book?.matchesScope==true,!self.pending,!self.recovery.paused,
+                  front?.valid==true,front?.pid==ProcessInfo.processInfo.processIdentifier,
+                  self.lastApp.target(at:self.now)==target else {return}
+            if self.resumeGate.waiting {self.expectedPID=target.pid}
+            let (sent,pid)=await driver.issueTracked(.open("App"),app:target.bundle,before:self.now+1,display:nil)
+            guard self.returning==attempt,self.ticket==id,self.session===service else {return}
+            if sent != .sent || pid != target.pid {self.requireSelection();return}
+            // Require observations made after activation, including when the
+            // monitor missed the brief switch into Mobile Dive.
+            if self.resumeGate.waiting {
+                self.revision &+= 1;self.changed=self.now
+                service.changeView(self.revision,after:self.changed)
+            }
+        }
     }
     /// Without notifications there is no other way to show a question.
     private func comeForward() async {
@@ -284,11 +329,11 @@ import AVFAudio
         }
     }
     func start(){start(task:nil,gate:ResumeGate())}
-    private func start(task:UUID?,gate:ResumeGate){
+    private func start(task:UUID?,gate:ResumeGate,continuation:Bool=false){
         guard signedIn,phase == .idle,!signingIn,app.applicationState == .active,app.isProtectedDataAvailable else {return}
         guard PairStore.present else {explain(.pairSaved);return}
         guard AVAudioApplication.shared.recordPermission != .denied else {explain(.microphone);return}
-        requestedTask=task;resumeGate=gate;needsInstruction=false
+        requestedTask=task;resumeGate=gate;needsInstruction=false;continuing=continuation
         fresh()
         begin(test:false)
     }
@@ -322,7 +367,8 @@ import AVFAudio
         phase = .waking;status="Starting the local connection…";fault=nil;lastAnswer=nil
         retiredReads.removeAll();recoveryCount=0
         pending=false;taps=0;events=0;switches=0;frames=0;rejected=0;latencies=[];activeSeconds=0
-        ask=nil;stranger=nil;stuck=false;spoken=0;rejoins=0;lastApp=nil
+        ask=nil;stranger=nil;stuck=false;spoken=0;rejoins=0;lastApp=ReturnPlace()
+        returning=nil;expectedPID=nil;foregroundSample=0
         launched=now;started=0;lastContext=0;arriving=0;tapped=0;lastAudit=0;revision=0;pid=0
         audit("opening")
         app.isIdleTimerDisabled=test // Auto-Lock would end a download or check.
@@ -655,7 +701,9 @@ import AVFAudio
                     path.mark("pre-service")
                     self.status="Keep Mobile Dive open."
                     self.audit("connecting")
-                    try await service.connect(account:self.account,capture:screen,earlier:self.requestedTask == nil ? nil : self.book?.context())
+                    let context=self.requestedTask == nil ? nil : self.book?.context()
+                    guard self.requestedTask == nil || context != nil else {self.memoryFailure();return}
+                    try await service.connect(account:self.account,capture:screen,earlier:context)
                 } catch is CancellationError {if self.ticket==id {self.stop()}}
                 catch {self.dropped(id,service,self.readable(error),code:self.knownPhase=="opening-home" ? "home-failed":"service-failed")}
             }
@@ -664,7 +712,7 @@ import AVFAudio
         wire(service,id)
         service.onConnected={ [weak self] in
             guard let self else {throw CancellationError()}
-            try await self.home(id)
+            try await self.connected(id)
         }
         audit("picker")
         screen.present()
@@ -781,7 +829,9 @@ import AVFAudio
             return
         }
         resumeGate.interrupt(at:now)
-        lastApp=nil;lastAnswer=nil;needsInstruction=false
+        // A pending launch is not evidence of the foreground at disconnect.
+        if lastApp.target(at:now)==nil {lastApp=ReturnPlace()}
+        returning=nil;expectedPID=nil;lastAnswer=nil;needsInstruction=false
         rejoins+=1
         askedAt=max(askedAt,service.busyAt)
         lineUp = .infinity
@@ -800,7 +850,6 @@ import AVFAudio
             try self.check(id)
             self.revision &+= 1;self.changed=self.now
             next.changeView(self.revision,after:self.now-0.001)
-            next.arm()
             self.lineUp=self.now
             self.needsInstruction=true
             self.status="Reconnected. Type the next step to continue."
@@ -816,6 +865,21 @@ import AVFAudio
             } catch is CancellationError {}
             catch {self.dropped(id,next,self.readable(error),code:"rejoin-failed")}
         }
+    }
+    private func connected(_ id:UUID)async throws {
+        // The picker and local route have already been verified for both
+        // paths. A paused task has no trustworthy live process binding.
+        guard continuing else {try await home(id);return}
+        try check(id)
+        guard phase == .connecting,let session,let capture,capture.latestFrame != nil,
+              now-capture.lastAudioAt<2,resumeGate.waiting else {throw FlightFault.noMedia}
+        recovery.restored();recoveryCount=0
+        revision=1;changed=now;lastContext=now;started=now;lineUp=now;askedAt=now;renewedAt=now
+        phase = .live
+        status=ResumeGate.selectionPrompt
+        session.changeView(revision,after:changed)
+        audit("live")
+        supervise(id)
     }
     private func home(_ id:UUID)async throws {
         try check(id)
@@ -839,7 +903,8 @@ import AVFAudio
                 pid=top;revision=1;changed=departed;lastContext=now;started=now;lineUp=now;askedAt=now;renewedAt=now
                 phase = .live;status=""
                 session.changeView(revision,after:departed)
-                session.arm()
+                lastApp.home()
+                if !resumeGate.waiting {session.arm()}
                 audit("live")
                 supervise(id)
                 return
@@ -858,16 +923,22 @@ import AVFAudio
     private func adopt(_ front:FlightScene,since start:Double,force:Bool=false) {
         guard let top=front.pid,top>0 else {return}
         lastContext=now
+        foregroundSample=start
+        if force || top==stranger || now-start>=1.5 {
+            foregroundSample=0
+            lastApp=ReturnPlace()
+        } else {
+            lastApp.observe(top,since:start,at:now)
+        }
         // Still the stale answer after an app was opened. Say so in the report.
         if top==stranger,switches>0,now>arriving+2,!stuck {stuck=true;link?.mark("front-stuck")}
         guard top != pid || force else {return}
-        let own=ProcessInfo.processInfo.processIdentifier
-        if top != own,pid != own,now>=arriving {lastApp=nil}
         pid=top
+        if top != ProcessInfo.processInfo.processIdentifier,!resumeGate.waiting,!needsInstruction {status=""}
         // The switch that asked for this app already began a new view.
-        guard force || now>=arriving else {return}
-        revision &+= 1;changed=start
-        session?.changeView(revision,after:start)
+        guard force || now>=arriving || resumeGate.waiting else {return}
+        revision &+= 1;changed=now
+        session?.changeView(revision,after:changed)
     }
     private func supervise(_ id:UUID) {
         monitor=Task { [weak self] in
@@ -885,6 +956,7 @@ import AVFAudio
                     self.notices.stalled()
                     self.audit("recovering")
                 }
+                let start=self.now
                 let front:FlightScene?
                 switch action {
                 case .poll:front=await driver.current(budget:2000)
@@ -900,8 +972,8 @@ import AVFAudio
                         self.notices.recovered()
                     }
                     self.recovery.restored()
-                    self.adopt(front,since:previous,force:resumed)
-                }
+                    self.adopt(front,since:start,force:resumed)
+                } else {self.lastApp=ReturnPlace();self.foregroundSample=0}
             }
         }
     }
@@ -999,8 +1071,8 @@ import AVFAudio
         guard now<deadline,open(),revision==view,service.alive else {rejected+=1;return false}
         guard session===service,!Task.isCancelled else {return false}
         do {try book?.begin(command)} catch {throw TaskStore.Problem.unavailable}
-        if command.navigation {arriving=deadline}
-        let sent=await driver.issue(command,app:requested,before:deadline,display:capture.pose)
+        if command.navigation {arriving=deadline;lastApp=ReturnPlace()}
+        let (sent,launchedPID)=await driver.issueTracked(command,app:requested,before:deadline,display:capture.pose)
         try check(id)
         guard session===service else {return false}
         do {try book?.resolve(sent == .sent ? .delivered : sent == .changed ? .notSent : .unknown)}
@@ -1009,7 +1081,8 @@ import AVFAudio
         events+=1
         if case .tap=command {tapped=now;taps+=1;latencies.append(Int(1000*(now-origin)))}
         guard command.navigation else {return true}
-        lastApp=requested
+        if case .home=command {lastApp.home()}
+        else {lastApp.opened(requested,pid:launchedPID,at:now)}
         switches+=1
         let issued=now
         // iOS reports Home as in front about a second after the press.
@@ -1040,6 +1113,7 @@ import AVFAudio
             self.book=nil
         }
         if follow==nil {requestedTask=nil;resumeGate=ResumeGate();needsInstruction=false}
+        lastApp=ReturnPlace();returning=nil;expectedPID=nil
         voice.finish()
         ticket=UUID()
         app.isIdleTimerDisabled=false

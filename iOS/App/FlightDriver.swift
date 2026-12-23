@@ -187,30 +187,33 @@ final class FlightDriver:@unchecked Sendable {
     /// Sends one gesture at once. The session follows the foreground app beside
     /// this and refuses commands meant for a previous one. Never sent twice.
     func issue(_ input:Gesture,app:String?=nil,before:TimeInterval,display:ScreenPose?=nil)async ->Delivery {
-        guard FlightPolicy.supports(input) else {return .changed}
+        await issueTracked(input,app:app,before:before,display:display).0
+    }
+    func issueTracked(_ input:Gesture,app:String?,before:TimeInterval,display:ScreenPose?)async ->(Delivery,Int32?) {
+        guard FlightPolicy.supports(input) else {return (.changed,nil)}
         return await serial { [self] in
-            guard !stopped,let d=link.device,ProcessInfo.processInfo.systemUptime<before else {return .changed}
+            guard !stopped,let d=link.device,ProcessInfo.processInfo.systemUptime<before else {return (.changed,nil)}
             // Compare on the input queue so a rotation during dispatch
             // cannot retarget a tap or split a drag between two orientations.
             let panel=pose
-            guard display == nil || display == panel else {return .changed}
+            guard display == nil || display == panel else {return (.changed,nil)}
             func spot(_ point:CGPoint)->CGPoint {panel?.touch(point) ?? point}
             let p:UnsafeMutablePointer<CChar>?
             switch input {
             case .open:
-                guard let app else {return .changed}
+                guard let app else {return (.changed,nil)}
                 p=rr_device_activate(d,app)
             case let .tap(x,y):
                 let at=spot(CGPoint(x:x,y:y))
                 p=rr_device_tap(d,at.x,at.y)
             case let .hold(x,y):
-                guard let display else {return .changed}
+                guard let display else {return (.changed,nil)}
                 let at=display.touch(CGPoint(x:x,y:y))
-                guard at.x>0,at.y>0,at.x<1,at.y<1 else {return .changed}
+                guard at.x>0,at.y>0,at.x<1,at.y<1 else {return (.changed,nil)}
                 // The native swipe keeps the contact down across all 44 frames.
                 p=rr_device_swipe(d,at.x,at.y,at.x,at.y,704)
             case let .pinch(x,y,direction):
-                guard let at=display?.pinchCenter(CGPoint(x:x,y:y)) else {return .changed}
+                guard let at=display?.pinchCenter(CGPoint(x:x,y:y)) else {return (.changed,nil)}
                 p=rr_device_pinch(d,at.x,at.y,direction.scale,0,400)
             case let .drag(x,y,a,b,t):
                 let from=spot(CGPoint(x:x,y:y)),to=spot(CGPoint(x:a,y:b))
@@ -222,7 +225,8 @@ final class FlightDriver:@unchecked Sendable {
             case .spotlight:p=rr_device_button(d,"spotlight")
             case .switcher:p=rr_device_button(d,"appswitcher")
             }
-            return TapReceipt.consume(p){rr_string_free($0)} == .accepted ? .sent : .uncertain
+            let (receipt,pid)=TapReceipt.consumeWithPID(p){rr_string_free($0)}
+            return receipt == .accepted ? (.sent,pid) : (.uncertain,nil)
         }
     }
 }

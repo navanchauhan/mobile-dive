@@ -8,6 +8,7 @@ private protocol PhoneCall: AnyObject {
     var alive: Bool { get }
     func say(_ words: String) -> Bool
     func fence()
+    func arm()
     func confirmGesture(_ text: String) async -> Bool
 }
 private final class MockLine: PhoneCall {
@@ -19,6 +20,7 @@ private final class MockLine: PhoneCall {
         return accepting
     }
     func fence() { fences += 1 }
+    func arm() {}
     func confirmGesture(_ text: String) async -> Bool {
         questions += 1
         whileAsking?()
@@ -39,6 +41,7 @@ final class ResumeChecks {
     private let ticket = UUID()
     private var now = 100.0, lastContext = 100.0, observedFrame = 100.0, changed = 98.0, askedAt = 0.0
     private var revision = 1, needsInstruction = false, status = ""
+    private var stranger:Int32?, pending=false, returning:UUID?, expectedPID:Int32?, foregroundSample=100.0, lastApp=ReturnPlace()
     private var pid: Int32 = 42
     private var visible = true
     private var notices: ResumeChecks { self }

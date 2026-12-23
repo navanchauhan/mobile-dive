@@ -4,7 +4,7 @@ import XCTest
     private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
 
     func testTaskMemory() {
-        let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready")
+        let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready", "--test-resume")
         button(app, "flight.memory").tap()
         let objective = app.textFields["task.original"]
         XCTAssertTrue(objective.waitForExistence(timeout: 6))
@@ -22,7 +22,8 @@ import XCTest
         step.tap()
         step.typeText("Inspect only")
         button(app, "task.resume").tap()
-        visible(app, "Share your screen")
+        visible(app, "Switch directly to the app you want to continue in.")
+        XCTAssertFalse(app.staticTexts["Say what you need when the Home Screen appears."].exists)
         button(app, "flight.stop").tap()
         button(app, "flight.memory").tap()
         let clear = app.buttons["task.clear"]

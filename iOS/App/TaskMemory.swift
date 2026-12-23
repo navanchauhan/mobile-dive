@@ -264,6 +264,7 @@ final class TaskBook {
 /// No input from a restored call until a new owner instruction and a new
 /// foreground observation and picture agree. A queued instruction is single use.
 struct ResumeGate {
+    static let selectionPrompt = "Switch directly to the app you want to continue in."
     private(set) var waiting = false
     private(set) var after = 0.0
     private var next: String?

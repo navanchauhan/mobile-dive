@@ -7,19 +7,24 @@ enum TapReceipt:Equatable,Sendable {
 
     private struct Reply:Decodable {
         let ok:Bool
+        let pid:Int32?
         let invalid:Bool?
         let error:String?
     }
     static func consume(_ message:UnsafeMutablePointer<CChar>?,
                         free:(UnsafeMutablePointer<CChar>)->Void)->Self {
-        guard let message else {return .unreadable}
+        consumeWithPID(message,free:free).0
+    }
+    static func consumeWithPID(_ message:UnsafeMutablePointer<CChar>?,
+                               free:(UnsafeMutablePointer<CChar>)->Void)->(Self,Int32?) {
+        guard let message else {return (.unreadable,nil)}
         defer {free(message)}
         let size=strnlen(message,8193)
         guard size>0,size<=8192,
-              let reply=try? JSONDecoder().decode(Reply.self,from:Data(bytes:message,count:size)) else {return .unreadable}
-        guard reply.ok else {return .failed}
-        guard reply.invalid != true,reply.error == nil else {return .unreadable}
-        return .accepted
+              let reply=try? JSONDecoder().decode(Reply.self,from:Data(bytes:message,count:size)) else {return (.unreadable,nil)}
+        guard reply.ok else {return (.failed,nil)}
+        guard reply.invalid != true,reply.error == nil else {return (.unreadable,nil)}
+        return (.accepted,reply.pid)
     }
     var event:String {
         switch self {

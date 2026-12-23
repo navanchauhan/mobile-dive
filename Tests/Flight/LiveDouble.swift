@@ -161,16 +161,20 @@ enum RouterProbe {
         try store.save(notes, scope: "fixture", id: id, evidence: evidence)
     }
     func clearTask() throws { try store.clear() }
-    func resumeTask(_ id: UUID, step: String) {
+    func resumeTask(_ id: UUID, step: String, newTask: Bool) {
         guard let saved = try? savedTask(), saved.id == id, !step.isEmpty, saved.unresolved == 0 else { return }
         start()
+        if !newTask && ProcessInfo.processInfo.arguments.contains("--test-resume") {
+            status=ResumeGate.selectionPrompt
+            phase = .live
+        }
     }
     func pauseTask() { stop() }
     func start() {
         precondition(signedIn && !signingIn && phase == .idle)
         phase = .sharing
     }
-    func stop() { phase = .idle;checking=false;supportStep = .idle }
+    func stop() { status="";phase = .idle;checking=false;supportStep = .idle }
     func signIn(_ next: Brain? = nil) {
         precondition(!signedIn && !signingIn && phase == .idle)
         if let next { use(next) }

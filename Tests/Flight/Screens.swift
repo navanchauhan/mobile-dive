@@ -36,6 +36,10 @@ import Foundation
               CGSize(width: 768, height: 1024), "no upscaling")
         check(ScreenFit.renderSize(.zero) == .zero, "missing capture")
         check(ScreenFit.renderSize(CGSize(width: CGFloat.infinity, height: 1)) == .zero, "invalid capture")
+        let fresh = PilotInstructions(width: 1068, height: 1536, pad: true).text
+        let resumed = PilotInstructions(width: 1536, height: 1068, pad: true, earlier: "{}").text
+        check(fresh.contains("Start at Home") && !resumed.contains("Start at Home"), "fresh session only")
+        check(resumed.contains("Stay on the current screen") && !resumed.contains("Afterwards open that app"), "continuation")
         check(PilotInstructions(width: 706, height: 1536).text.contains("portrait iPhone"), "iPhone prompt")
         check(!PilotInstructions(width: 706, height: 1536).text.contains(PilotCursor.pinchPrefix), "iPhone unchanged")
         check(PinchDirection.zoomIn.scale == 2 && PinchDirection.zoomOut.scale == 0.5, "bounded pinch scales")
