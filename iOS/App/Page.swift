@@ -23,9 +23,9 @@ struct FlightPage<Content: View, Bottom: View>: View {
             .toolbarBackground(FlightPalette.paper, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .principal) { Text(title).font(Book.heading).accessibilityAddTraits(.isHeader) }
+                ToolbarItem(placement: .principal) { Text(title).font(Book.heading).lineLimit(1).minimumScaleFactor(0.65).dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityAddTraits(.isHeader) }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done", action: close).buttonStyle(FlightTextButton()).accessibilityIdentifier(id)
+                    Button("Done", action: close).buttonStyle(FlightTextButton()).fixedSize().dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityIdentifier(id)
                 }.sharedBackgroundVisibility(.hidden)
             }
         }

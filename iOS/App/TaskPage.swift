@@ -87,14 +87,14 @@ struct TaskPage: View {
             .navigationTitle(saved ? "Task saved" : "Task memory").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    Text(saved ? "Task saved" : "Task memory").font(Book.heading).accessibilityAddTraits(.isHeader)
+                    Text(saved ? "Task saved" : "Task memory").font(Book.heading).lineLimit(1).minimumScaleFactor(0.65).dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityAddTraits(.isHeader)
                 }
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", action: close).buttonStyle(FlightTextButton())
+                    Button("Close", action: close).buttonStyle(FlightTextButton()).fixedSize().dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 }.sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save(start: false) }.disabled(failed || !notes.valid)
-                        .buttonStyle(FlightTextButton()).accessibilityIdentifier("task.save")
+                        .buttonStyle(FlightTextButton()).fixedSize().dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityIdentifier("task.save")
                 }.sharedBackgroundVisibility(.hidden)
             }
             .confirmationDialog("Clear all notes and progress?", isPresented: $confirmClear) {

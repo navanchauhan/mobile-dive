@@ -43,6 +43,9 @@ struct LiveView: View {
         return !completedSetup || !setup.paired || !model.signedIn || model.needsPairing || setup.repairSuggested
     }
     private var live: Bool { model.phase == .live }
+    // At accessibility sizes the instructions alone can fill a phone screen.
+    // Keep Start and Cancel within reach while the instructions scroll.
+    private var pinActions: Bool { live || typeSize.isAccessibilitySize }
     private var interrupted: Bool { idle && model.fault != nil }
     private var level: Double {
         model.level.isFinite ? max(0, min(1, Double(model.level))) : 0
@@ -88,7 +91,7 @@ struct LiveView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 24) {
                             message
-                            if !live { action }
+                            if !pinActions { action }
                             disclosure
                         }
                         .frame(maxWidth: 544, alignment: .leading).frame(maxWidth: .infinity)
@@ -96,7 +99,7 @@ struct LiveView: View {
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .defaultScrollAnchor(.center, for: .alignment)
-                    if live {
+                    if pinActions {
                         VStack(spacing: 8) { action }
                             .frame(maxWidth: 544).padding(.horizontal, 24).padding(.bottom, 12)
                     }

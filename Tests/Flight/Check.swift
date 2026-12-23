@@ -47,10 +47,12 @@ import XCTest
         let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready")
         defer { app.terminate() }
         let start = button(app, "flight.start")
+        // Subtracting fractional AX screen coordinates can yield 43.999999999999986.
+        let minimumHitSize: CGFloat = 44 - 0.001
         for id in ["flight.start", "flight.settings", "flight.memory", "flight.help"] {
             let target = button(app, id)
-            XCTAssertGreaterThanOrEqual(target.frame.height, 44, id)
-            XCTAssertGreaterThanOrEqual(target.frame.width, 44, id)
+            XCTAssertGreaterThanOrEqual(target.frame.height, minimumHitSize, id)
+            XCTAssertGreaterThanOrEqual(target.frame.width, minimumHitSize, id)
             XCTAssertTrue(app.frame.contains(target.frame), id)
             XCTAssertFalse(target.label.isEmpty)
         }
@@ -66,13 +68,31 @@ import XCTest
         visible(app, "Ready when you are")
         XCTAssertGreaterThan(app.staticTexts["Ready when you are"].firstMatch.frame.height, original)
         capture(app, "large-text")
-        button(app, "flight.start").tap()
+        let largeStart = app.buttons["flight.start"].firstMatch
+        XCTAssertTrue(largeStart.isHittable && largeStart.isEnabled)
+        XCTAssertTrue(app.frame.contains(largeStart.frame))
+        XCTAssertGreaterThanOrEqual(largeStart.frame.height, minimumHitSize)
+        capture(app, "large-controls")
+        largeStart.tap()
         visible(app, "Share your screen")
-        button(app, "flight.stop").tap()
+        let cancel = app.buttons["flight.stop"].firstMatch
+        XCTAssertTrue(cancel.isHittable)
+        cancel.tap()
         button(app, "flight.memory").tap()
         XCTAssertTrue(app.textFields["task.next"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Close"].firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["task.save"].firstMatch.isHittable)
         capture(app, "large-memory")
     }
+    func testNightContrast() throws {
+        let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready",
+                       "-flight.edition", "Night")
+        defer { app.terminate() }
+        button(app, "flight.start")
+        capture(app, "night-contrast")
+        try app.performAccessibilityAudit(for: [.contrast, .textClipped, .sufficientElementDescription])
+    }
+
     func testEditionSelection() {
         let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready")
         defer { app.terminate() }
