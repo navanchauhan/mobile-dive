@@ -1,0 +1,133 @@
+import Foundation
+import Observation
+
+/// Only the Settings sheet owns this state. There is no resume, background
+/// queue, live session observer, or path from replay to the input driver.
+@MainActor @Observable final class EvalSession {
+    private let store: EvalStore
+    private let vault: EvalVault
+    private let upload: EvalUpload
+    private var transfer: Task<String,Error>?
+    private(set) var enabled = false
+    private(set) var hasToken = false
+    private(set) var draft: EvalTrace.Fixture?
+    private(set) var runs: [UUID] = []
+    private(set) var reviewed: EvalTrace?
+    private(set) var digest = ""
+    private(set) var state = EvalStore.State.local
+    private(set) var notice = ""
+    var busy: Bool { transfer != nil }
+
+    init(store: EvalStore, vault: EvalVault, upload: EvalUpload) {
+        self.store = store
+        self.vault = vault
+        self.upload = upload
+    }
+
+    #if DIVE_FLIGHT
+    convenience init() {
+        self.init(store:EvalStore(root:URL.applicationSupportDirectory.appendingPathComponent("GridEvalV1")),
+                  vault:.device,upload:.receiver)
+    }
+    #endif
+
+    func enable(_ on: Bool) {
+        stop()
+        enabled = on
+        runs = []
+        hasToken = false
+        guard on else { return }
+        do {
+            runs = try store.list()
+            hasToken = try vault.read(.bearer) != nil
+        } catch { notice = "Local storage or Keychain unavailable." }
+    }
+    func stop() {
+        transfer?.cancel()
+        draft = nil
+        reviewed = nil
+        digest = ""
+        notice = ""
+    }
+    func start(consented: Bool) {
+        guard enabled, consented, !busy, draft == nil else { return }
+        stop()
+        draft = EvalTrace.Fixture()
+    }
+    func finish() {
+        guard enabled, var fixture = draft else { return }
+        draft = nil
+        do {
+            let trace = try fixture.finish()
+            try store.store(trace,keys:vault.keys(create:true))
+            runs.insert(trace.run,at:0)
+            notice = "Saved on this device."
+        } catch EvalFailure.full {
+            notice = "Storage full. Delete a local run to make room."
+        } catch { notice = "Could not save this run. Check storage and device access." }
+    }
+
+    func review(_ id: UUID) {
+        guard enabled, !busy, draft == nil, runs.contains(id) else { return }
+        stop()
+        do {
+            let data = try store.load(id)
+            reviewed = try vault.keys(create:false).open(data,run:id)
+            digest = EvalLimits.hash(data)
+            state = store.state(id)
+        } catch { notice = "Unable to verify this run. It cannot be uploaded." }
+    }
+    func delete(_ id: UUID, confirmed: Bool) {
+        guard enabled, confirmed, !busy, draft == nil, runs.contains(id) else { return }
+        stop()
+        do {
+            try store.delete(id)
+            runs.removeAll { $0 == id }
+            notice = "Local copy deleted."
+        } catch { notice = "Could not delete the local copy." }
+    }
+
+    func saveToken(_ value: String) {
+        guard enabled, !busy, draft == nil else { return }
+        do {
+            guard EvalUpload.validToken(value) else { throw EvalFailure.invalid }
+            try vault.save(.bearer,Data(value.utf8))
+            hasToken = true
+            notice = "Token saved in this device’s Keychain."
+        } catch { notice = "Could not save token." }
+    }
+    func removeToken() {
+        guard enabled, !busy, draft == nil else { return }
+        do {
+            try vault.removeToken()
+            hasToken = false
+            notice = "Token removed."
+        } catch { notice = "Could not remove token." }
+    }
+
+    func send(confirmed: Bool) async {
+        guard enabled, confirmed, !busy, hasToken, let trace = reviewed, state == .local,
+              store.state(trace.run) == .local, !Task.isCancelled else { return }
+        do {
+            let data = try store.load(trace.run)
+            guard EvalLimits.hash(data) == digest, try vault.keys(create:false).open(data,run:trace.run) == trace,
+                  let raw = try vault.read(.bearer), let token = String(data:raw,encoding:.utf8),
+                  EvalUpload.validToken(token) else { throw EvalFailure.invalid }
+            // Persist before create. A missing receipt must never trigger a second POST.
+            try store.mark(trace.run,complete:false)
+            state = .uncertain
+            notice = ""
+            let task = Task { [upload] in try await upload.transfer(data,token:token) }
+            transfer = task
+            defer { transfer = nil }
+            let result = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: { task.cancel() }
+            guard !task.isCancelled, result == digest else { throw EvalFailure.uncertain }
+            try store.mark(trace.run,complete:true)
+            state = .uploaded
+        } catch {
+            if enabled && reviewed != nil { notice = "Upload unverified. No automatic retry." }
+        }
+    }
+}

@@ -202,3 +202,12 @@ enum RouterProbe {
     func dismissError() { fault = nil }
     func clear() { lastAnswer = nil; checked = false; dismissError() }
 }
+
+extension EvalSession {
+    convenience init() {
+        var items: [EvalVault.Item:Data] = [:]
+        let vault = EvalVault(read:{ items[$0] },save:{ items[$0] = $1 },removeToken:{ items[.bearer] = nil })
+        self.init(store:EvalStore(root:URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+                  vault:vault,upload:EvalUpload { _ in throw EvalFailure.denied })
+    }
+}

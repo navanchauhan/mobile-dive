@@ -93,6 +93,39 @@ import XCTest
         try app.performAccessibilityAudit(for: [.contrast, .textClipped, .sufficientElementDescription])
     }
 
+    func testSyntheticEvaluation() {
+        let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready")
+        defer { app.terminate() }
+        button(app, "flight.settings").tap()
+        revealSettingsRow(app, "flight.eval")
+        button(app, "flight.eval").tap()
+        let toggle = app.switches["eval.enable"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["eval.start"].exists)
+        toggle.tap()
+        func start() {
+            button(app, "eval.start").tap()
+            button(app, "Start recording").tap()
+        }
+        start()
+        button(app, "eval.stop").tap()
+        XCTAssertFalse(app.buttons["eval.review"].exists)
+        start()
+        button(app, "eval.finish").tap()
+        button(app, "eval.review").tap()
+        visible(app, "Grid replay")
+        XCTAssertFalse(app.buttons["eval.upload"].firstMatch.isEnabled)
+        capture(app, "eval-review")
+        button(app, "eval.back").tap()
+        button(app, "eval.delete").tap()
+        button(app, "Delete").tap()
+        XCTAssertTrue(app.buttons["eval.review"].firstMatch.waitForNonExistence(timeout: 4))
+        button(app, "eval.done").tap()
+        button(app, "flight.eval").tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["eval.start"].exists)
+    }
+
     func testActionSpeed() {
         let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready")
         defer { XCUIDevice.shared.orientation = .portrait; app.terminate() }
@@ -406,8 +439,11 @@ import XCTest
             if row.frame.minY > top && row.frame.maxY < scroll.frame.maxY - bottom && row.isHittable { return }
             if attempt == 7 { break }
             let down = row.frame.minY <= top
-            let from = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.40 : 0.73))
-            let to = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.73 : 0.40))
+            // A long drag over the setup buttons can open “Test one tap”
+            // while looking for the evaluation row. Use the clear trailing margin.
+            let x: CGFloat = name == "flight.eval" && device == "iPhone" ? 0.96 : 0.5
+            let from = scroll.coordinate(withNormalizedOffset: CGVector(dx: x, dy: down ? 0.40 : 0.73))
+            let to = scroll.coordinate(withNormalizedOffset: CGVector(dx: x, dy: down ? 0.73 : 0.40))
             from.press(forDuration: 0.08, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.35)
         }
         XCTFail("Could not fully expose " + name + " in Settings")

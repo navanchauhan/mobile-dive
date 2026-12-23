@@ -47,3 +47,4 @@ swiftc -swift-version 5 -parse-as-library iOS/App/{Brain,SessionNotices}.swift T
 } > "$work/Recovery.swift"
 swiftc -swift-version 5 -parse-as-library iOS/App/{ReturnPlace,LaunchName,Channel,TaskMemory,ControlRecovery,TypingLayout,FlightPolicy,FlightOpening,Brain,SessionNotices,ScreenPose}.swift "$work/Recovery.swift" -o "$work/recovery"
 "$work/recovery"
+bash Tests/Flight/Eval.sh

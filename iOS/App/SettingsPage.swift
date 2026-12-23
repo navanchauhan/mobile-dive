@@ -35,6 +35,7 @@ struct SettingsPage: View {
     @State private var alerts: UNAuthorizationStatus?
     @AppStorage(Edition.key) private var edition = Edition.system
     @AppStorage(ActionSpeed.key) private var speed = ActionSpeed.balanced
+    @State private var evaluating = false
     @State private var choosing = false
     @State private var mix = RouterSetup.saved
     @AppStorage(ControlVPN.key) private var switchVPN = ControlVPN.defaultValue
@@ -133,6 +134,11 @@ struct SettingsPage: View {
                         link: FlightFault.guide)
                 }
             }
+            FlightSection {
+                Button { evaluating = true } label: {
+                    FlightRow(title: "Synthetic evaluation", note: "Run a local grid exercise") { RowAction() }
+                }.buttonStyle(RowButton()).accessibilityIdentifier("flight.eval")
+            }
             SettingsPrivacy(paired: paired, signedIn: signedIn, brain: brain, forget: { go(.forget) }, signOut: signOut)
             FlightSection(title: "About") {
                 Outside(title: "Source on GitHub", note: "navanchauhan/mobile-dive",
@@ -143,6 +149,7 @@ struct SettingsPage: View {
             Text("Mobile Dive \(Bundle.main.version)").font(Book.note).foregroundStyle(FlightPalette.detail)
                 .frame(maxWidth: .infinity).textSelection(.enabled)
         }
+        .sheet(isPresented: $evaluating) { EvalPage() }
         .sheet(isPresented: $choosing, onDismiss: { mix = .saved }) {
             YourAIPage(brain: brain, use: use) { choosing = false }
         }
