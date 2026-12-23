@@ -31,6 +31,15 @@ struct ScreenPose: Equatable, Sendable, Decodable {
         default: return p
         }
     }
+    /// RoamRun spreads the contacts along the panel's x axis by at most
+    /// 20% of the short side each. Refuse an unsafe center instead of shifting it.
+    func pinchCenter(_ upright: CGPoint) -> CGPoint? {
+        guard width > 0, height > 0, (0...3).contains(turn),
+              (0..<1).contains(upright.x), (0..<1).contains(upright.y) else { return nil }
+        let p = touch(upright)
+        guard p.x > 0.2, p.x < 0.8, p.y > 0, p.y < 1 else { return nil }
+        return p
+    }
     /// For the report: numbers and fixed words only.
     var note: String { "\(screens) · using \(id) · \(width)x\(height) turned \(turn)" }
 }

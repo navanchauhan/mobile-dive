@@ -141,6 +141,7 @@ import CoreText
         precondition(still.shown && still.admits(7.1) && !still.admits(6.9))
         try await errors()
         try await questions(fixture)
+        try await pinches(fixture)
         try await longRun(fixture)
         try await test.message(["type":"session.closed"])
         precondition(test.ended && test.fault==nil)
@@ -149,6 +150,46 @@ import CoreText
 }
 
 extension SessionChecks {
+    static func pinches(_ frame:CGImage) async throws {
+        let s=TestSession()
+        s.frame=frame
+        s.perform={ [unowned s] gesture in try await s.deliver(gesture,id:s.ticket) }
+        let driver=s.driver!
+        func zoom(_ name:String)->[String:Any] { ["type":"computer.text","text":"[[skydive:zoom:\(name)]]"] }
+        let spread=zoom("in:360:640"),squeeze=zoom("out:180:640")
+        func send(_ steps:[(String,[String:Any])],_ expected:[String]) async throws {
+            s.channel?.messages.removeAll()
+            let updates=steps.map{["op":"ready","command_id":$0.0,"command":$0.1] as [String:Any]}
+            try await s.message(["type":"computer.commands","updates":updates])
+            let got=await s.drained(steps.count)
+            precondition(got==expected)
+        }
+        s.present()
+        try await send([("phone",spread)],["failed"])
+        s.cursor=PilotCursor(width:720,height:1280,allowsPinch:true)
+        for (i,invalid) in ["in:-1:1","in:720:1","in:1:1280","in:1.5:1","in:1:NaN","in::10","out:1:2:3","tap:360:640"].enumerated() {
+            s.present()
+            try await send([("bad\(i)",zoom(invalid))],["failed"])
+        }
+        s.present()
+        try await send([("click",click),("mixed",spread)],["failed","failed"])
+        s.present()
+        try await send([("mixed2",spread),("click2",click)],["failed","failed"])
+        precondition(driver.attempts==0)
+        s.present()
+        try await send([("in",spread)],["succeeded"])
+        precondition(driver.last == .pinch(0.5,0.5,.zoomIn) && s.settled==1 && s.sentAt==0)
+        try await send([("in",spread)],["succeeded"])
+        try await send([("old",click)],["failed"])
+        precondition(driver.attempts==1)
+        s.present()
+        try await send([("out",squeeze)],["succeeded"])
+        precondition(driver.last == .pinch(0.25,0.5,.zoomOut) && driver.attempts==2 && s.taps==0)
+        s.present()
+        try await send([("fresh",click)],["succeeded"])
+        precondition(s.taps==1 && driver.attempts==3)
+        print("Passed iPad pinch delivery, iPhone refusal, bounds, mixed batches, duplicate suppression and fresh-frame checks")
+    }
     static let click:[String:Any]=["type":"computer.click","x":360,"y":230]
     static func ready(_ ids:[String])->[String:Any] {
         ["type":"computer.commands","updates":ids.map{["op":"ready","command_id":$0,"command":click] as [String:Any]}]
@@ -351,9 +392,11 @@ final class Sink {
     }
 }
 final class TestDriver {
+    var last:Gesture?
     enum Outcome {case changed,uncertain,sent}
     var reads=0,attempts=0,result=Outcome.sent,times=[Double]()
     func issue(_ c:Gesture,app:String?,before:Double,display:Int?)async->Outcome {
+        last=c
         attempts+=1;times.append(ProcessInfo.processInfo.systemUptime);return result
     }
     func resolve(_ name:String)async->String?{nil}
@@ -366,7 +409,7 @@ final class TestSession {
     var ended=false,active=true,alive=true,checking=false,pending=false
     var frame:CGImage?
     var lastFrameAt=1e9,lastContext=0.0,arriving=0.0,tapped=0.0,changed=0.0
-    var movedAt=0.0,switchedAt=0.0,sent=[(captured:Double,at:Double)](),settled=0,confirmed=0
+    var movedAt=0.0,pinchEndedAt=0.0,switchedAt=0.0,sent=[(captured:Double,at:Double)](),settled=0,confirmed=0
     let beat:AsyncStream<Void>.Continuation?=nil
     func settle()async throws {settled+=1}
     func confirm(){confirmed+=1}

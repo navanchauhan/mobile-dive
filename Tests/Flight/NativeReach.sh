@@ -16,4 +16,6 @@ grep -q 'mod flight_reach;' "$pkg/src/lib.rs"
 grep -q 'mod flight_screen;' "$pkg/src/lib.rs"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/build/NativeImageChecks}"
 cd "$pkg"
-cargo test --lib --locked --offline -- flight_reach::reach_tests flight_screen::screen_tests
+cargo test --lib --locked --offline -- flight_reach::reach_tests flight_screen::screen_tests \
+    a_pinch_spreads_two_fingers_about_its_centre a_touch_told_to_stop_lifts_only_what_is_down \
+    fingers_cut_off_are_all_lifted_at_once

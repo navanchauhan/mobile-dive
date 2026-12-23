@@ -67,8 +67,14 @@ struct Connection: Codable {
         runner==other.runner && id==other.id && mode==other.mode
     }
 }
+/// Only a spread or a squeeze. A scale of one would be a two-finger tap.
+enum PinchDirection:String, Codable {
+    case zoomIn = "in", zoomOut = "out"
+    var scale:Double { self == .zoomIn ? 2 : 0.5 }
+}
 enum Gesture:Codable, Equatable {
     case tap(Double,Double), drag(Double,Double,Double,Double,Double), text(String), enter, erase
+    case pinch(Double,Double,PinchDirection)
     case home, spotlight, switcher, open(String)
     var navigation:Bool {
         switch self {case .home,.spotlight,.switcher,.open:return true;default:return false}
@@ -79,7 +85,7 @@ enum Gesture:Codable, Equatable {
     var valid:Bool {
         func good(_ x:Double,_ y:Double)->Bool {x.isFinite && y.isFinite && x>=0 && x<1 && y>=0 && y<1}
         switch self {
-        case let .tap(x,y):return good(x,y)
+        case let .tap(x,y),let .pinch(x,y,_):return good(x,y)
         case let .drag(x,y,u,v,d):return good(x,y) && good(u,v) && (0.15...0.65).contains(d) && (x != u || y != v)
         case .text(let s):return !LaunchName.reserved(s) && (1...128).contains(s.utf8.count) && !s.unicodeScalars.contains{CharacterSet.controlCharacters.contains($0)}
         case .open(let name):return LaunchName.valid(name)

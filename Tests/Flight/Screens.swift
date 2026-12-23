@@ -37,6 +37,9 @@ import Foundation
         check(ScreenFit.renderSize(.zero) == .zero, "missing capture")
         check(ScreenFit.renderSize(CGSize(width: CGFloat.infinity, height: 1)) == .zero, "invalid capture")
         check(PilotInstructions(width: 706, height: 1536).text.contains("portrait iPhone"), "iPhone prompt")
+        check(!PilotInstructions(width: 706, height: 1536).text.contains(PilotCursor.pinchPrefix), "iPhone unchanged")
+        check(PinchDirection.zoomIn.scale == 2 && PinchDirection.zoomOut.scale == 0.5, "bounded pinch scales")
+        let center = CGPoint(x: 0.37, y: 0.58)
         let media = Media()
         let aim = CGPoint(x: 0.27, y: 0.82)
         for turn in 0...3 {
@@ -47,6 +50,9 @@ import Foundation
             let size = upright.extent.size
             check(size == pose.size(within: 1536), "turned Air frame")
             let prompt = PilotInstructions(width: Int(size.width), height: Int(size.height), pad: true).text
+            check(prompt.contains("[[skydive:zoom:in:X:Y]]") && prompt.contains("[[skydive:zoom:out:X:Y]]"), "iPad pinch instructions")
+            let edge = turn % 2 == 0 ? CGPoint(x: 0.1,y: 0.5) : CGPoint(x: 0.5,y: 0.1)
+            check(pose.pinchCenter(edge) == nil, "both fingers must stay on the panel")
             check(prompt.contains(turn % 2 == 0 ? "portrait iPad" : "landscape iPad") &&
                   prompt.contains("\(Int(size.width)) by \(Int(size.height)) pixels"), "prompt describes sent frame")
             let image = media.renderer.createCGImage(upright, from: upright.extent)!
@@ -68,7 +74,19 @@ import Foundation
                     return check(false, "Air tap rejected")
                 }
                 check(near(pose.touch(point), panelPoint), "Air image to panel after turn \(turn)")
+                var zoom = PilotCursor(width: w, height: h, allowsPinch: true).showing(area).idle
+                let x = Int((area.minX + center.x * area.width) * canvas.width)
+                let y = Int((area.minY + center.y * area.height) * canvas.height)
+                for direction in [PinchDirection.zoomIn, .zoomOut] {
+                    let text = "[[skydive:zoom:\(direction.rawValue):\(x):\(y)]]"
+                    guard case .action(let action)? = try? zoom.decode(["type":"computer.text","text":text],now:0),
+                          case .pinch(let u,let v,let way)? = action.phoneGesture,
+                          let target = pose.pinchCenter(CGPoint(x:u,y:v)) else { return check(false,"missing pinch") }
+                    check(direction == way && near(target,pose.touch(center)), "pinch mapped through bars and panel turn")
+                }
                 if area.height < 1 {
+                    check((try? zoom.decode(["type":"computer.text","text":"[[skydive:zoom:in:100:0]]"],now:1)) == nil,
+                          "rotation bars reject pinch")
                     check((try? cursor.decode(["type":"computer.click","x":100,"y":0],now:1)) == nil,
                           "rotation bars reject input")
                 }

@@ -11,19 +11,20 @@ enum PilotAction: Equatable {
     case tap(CGPoint)
     case openLink(CGPoint)
     case drag(CGPoint, CGPoint, TimeInterval)
+    case pinch(CGPoint, PinchDirection)
     case type(String)
     case key(String)
 
     var scrolls: Bool {
         switch self {
-        case .drag, .key("pageup"), .key("pagedown"), .key("end"): return true
+        case .drag, .pinch, .key("pageup"), .key("pagedown"), .key("end"): return true
         default: return false
         }
     }
 
     var changesView: Bool {
         switch self {
-        case .tap, .openLink, .drag, .home, .spotlight, .switcher, .open: return true
+        case .tap, .openLink, .drag, .pinch, .home, .spotlight, .switcher, .open: return true
         case .type: return false
         case .key(let key): return !["selectall", "backspace"].contains(key)
         }
@@ -44,13 +45,15 @@ struct PilotCursor {
     let height: Int
     /// Where the screen is in the picture. After a fold it has bars around it.
     let area: CGRect
+    let allowsPinch: Bool
     private(set) var point: CGPoint?
     private var contact: (start: CGPoint, began: TimeInterval)?
 
-    init(width: Int, height: Int, area: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) {
+    init(width: Int, height: Int, area: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1), allowsPinch: Bool = false) {
         self.width = width
         self.height = height
         self.area = area
+        self.allowsPinch = allowsPinch
     }
 
     enum Invalid: Error { case bounds, unsupported, order }
@@ -62,8 +65,9 @@ struct PilotCursor {
     }
 
     /// The same picture with nothing under way.
-    var idle: Self { Self(width: width, height: height, area: area) }
-    func showing(_ area: CGRect) -> Self { Self(width: width, height: height, area: area) }
+    var idle: Self { showing(area) }
+    func showing(_ area: CGRect) -> Self { Self(width: width, height: height, area: area, allowsPinch: allowsPinch) }
+    static let pinchPrefix = "[[skydive:zoom:"
 
     private func axis(_ value: Any?, last: CGFloat?, limit: Int, from start: CGFloat, across length: CGFloat) throws -> CGFloat {
         let size = Double(limit) * length, origin = Double(limit) * start
@@ -116,6 +120,22 @@ struct PilotCursor {
                   !text.contains("\0"),
                   !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .privateUse })
             else { throw Invalid.unsupported }
+            if text.hasPrefix(Self.pinchPrefix) {
+                guard allowsPinch, text.hasSuffix("]]"),
+                      body.keys.allSatisfy({ ["type","text","modifiers","count","clicks"].contains($0) })
+                else { throw Invalid.unsupported }
+                let parts = text.dropFirst(Self.pinchPrefix.count).dropLast(2)
+                    .split(separator: ":", omittingEmptySubsequences: false)
+                func pixel(_ s: Substring) -> Int? {
+                    guard (1...4).contains(s.utf8.count), s.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+                    return Int(s)
+                }
+                guard parts.count == 3, let direction = PinchDirection(rawValue: String(parts[0])),
+                      let x = pixel(parts[1]), let y = pixel(parts[2]) else { throw Invalid.unsupported }
+                let center = try position(["x": x, "y": y], relativeTo: nil)
+                point = nil
+                return .action(.pinch(center, direction))
+            }
             let prefix = "[[skydive:open:"
             if text.hasPrefix(prefix), text.hasSuffix("]]") {
                 let name = String(text.dropFirst(prefix.count).dropLast(2))
@@ -507,6 +527,7 @@ extension PilotAction {
         case .spotlight:.spotlight
         case .switcher:.switcher
         case .tap(let p):.tap(p.x,p.y)
+        case .pinch(let p,let direction):.pinch(p.x,p.y,direction)
         case .drag(let p,let q,let t):.drag(p.x,p.y,q.x,q.y,t)
         case .type(let text):.text(text)
         case .key("enter"):.enter

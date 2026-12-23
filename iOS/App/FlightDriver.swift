@@ -203,6 +203,9 @@ final class FlightDriver:@unchecked Sendable {
             case let .tap(x,y):
                 let at=spot(CGPoint(x:x,y:y))
                 p=rr_device_tap(d,at.x,at.y)
+            case let .pinch(x,y,direction):
+                guard let at=display?.pinchCenter(CGPoint(x:x,y:y)) else {return .changed}
+                p=rr_device_pinch(d,at.x,at.y,direction.scale,0,400)
             case let .drag(x,y,a,b,t):
                 let from=spot(CGPoint(x:x,y:y)),to=spot(CGPoint(x:a,y:b))
                 p=rr_device_swipe(d,from.x,from.y,to.x,to.y,UInt32(t*1000))

@@ -4,6 +4,14 @@ This fork targets iPadOS 27 and later. Use the built-in display with one full-sc
 
 The 11-inch M4 iPad Air has a 2360 × 1640 display. At the 1536-pixel long-edge cap, its even-sized frames are 1536 × 1068 or 1068 × 1536. A 4:3 tablet instead fits 1536 × 1152 in landscape. The first rendered frame sets the call dimensions. When the display turns, the active image fits inside that canvas. Commands for the previous view and taps in the black bars are rejected.
 
+## Asking Skydive to zoom on iPad
+
+Starting in build 30, during an already authorized Skydive call, try “Zoom in on the blue circle” or “Zoom out here.” Skydive can request a two-finger gesture at a visible detail in the foreground app. The fingers spread to twice their starting distance or squeeze to half the distance over 0.4 seconds, then lift. The app controls the resulting magnification. Some apps ignore the gesture or return to fit as soon as the fingers lift. If zoom holds, ask separately for a drag to pan. A drag in a video feed can change videos.
+
+Mobile Dive has no local viewer. This feature adds no keyboard shortcuts, VoiceOver gestures, system Zoom settings or screen overlays. It leaves the iPhone and OpenRouter controls unchanged. There is no automatic double-tap fallback or fixed reset gesture.
+
+The Skydive command must arrive alone. The app rejects a missing or changed display pose, a center in the black bars and a spread too close to the panel edge. After a pinch it needs a fresh frame before the next action. The offline tests use synthetic pictures and commands. They cannot establish how the model interprets speech, whether a particular app accepts the gesture, or how the Magic Keyboard and accessibility features behave on hardware.
+
 ## Local checks
 
 Run `make test` before device testing. It exercises synthetic images, rotation, coordinate mapping, prompt dimensions, foreground changes and owner confirmation. After preparing the native library, run `make extended` for the additional offline checks.
