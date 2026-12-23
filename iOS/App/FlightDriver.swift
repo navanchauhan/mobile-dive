@@ -184,6 +184,17 @@ final class FlightDriver:@unchecked Sendable {
             return TapReceipt.consume(rr_device_button(d,"home")){rr_string_free($0)} == .accepted ? .sent:.uncertain
         }
     }
+    /// Resolve locally. Only the foreground-checked return path may activate
+    /// this app. A system process is never a return target.
+    func application(for pid:Int32)async -> String? {
+        await run(on:labels) { [self] in
+            guard !stopped,pid>0,let device=link.device,
+                  let raw=flight_application_for_pid(names.list,device,pid) else {return nil}
+            defer {rr_string_free(raw)}
+            guard let id=String(validatingCString:raw),!id.isEmpty,!stopped else {return nil}
+            return id
+        }
+    }
     /// Sends one gesture at once. The session follows the foreground app beside
     /// this and refuses commands meant for a previous one. Never sent twice.
     func issue(_ input:Gesture,app:String?=nil,before:TimeInterval,display:ScreenPose?=nil)async ->Delivery {
@@ -200,19 +211,19 @@ final class FlightDriver:@unchecked Sendable {
             guard display == nil || display == panel else {return (.changed,nil)}
             func spot(_ point:CGPoint)->CGPoint {panel?.touch(point) ?? point}
             let p:UnsafeMutablePointer<CChar>?
-            switch input {
+            switch input.staying {
             case .open:
                 guard let app else {return (.changed,nil)}
                 p=rr_device_activate(d,app)
             case let .tap(x,y):
                 let at=spot(CGPoint(x:x,y:y))
                 p=rr_device_tap(d,at.x,at.y)
-            case let .hold(x,y):
+            case let .hold(x,y,t):
                 guard let display else {return (.changed,nil)}
                 let at=display.touch(CGPoint(x:x,y:y))
                 guard at.x>0,at.y>0,at.x<1,at.y<1 else {return (.changed,nil)}
-                // The native swipe keeps the contact down across all 44 frames.
-                p=rr_device_swipe(d,at.x,at.y,at.x,at.y,704)
+                // The native swipe keeps the contact down until release.
+                p=rr_device_swipe(d,at.x,at.y,at.x,at.y,UInt32((t*1000).rounded()))
             case let .pinch(x,y,direction):
                 guard let at=display?.pinchCenter(CGPoint(x:x,y:y)) else {return (.changed,nil)}
                 p=rr_device_pinch(d,at.x,at.y,direction.scale,0,400)

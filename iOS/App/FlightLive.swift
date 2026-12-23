@@ -248,7 +248,7 @@ import AVFAudio
             notices.issue("The app changed. Return to Mobile Dive to enter a new step.")
         }
     }
-    /// Only a receipt matched to the previous foreground can authorize a
+    /// Only a verified binding to the previous foreground can authorize a
     /// return. Never use Home to leave Mobile Dive or retry a failed launch.
     private func goBack(){
         guard phase == .live,app.applicationState == .active,let driver,let service=session else {return}
@@ -258,6 +258,9 @@ import AVFAudio
         returning=attempt
         Task {
             defer {if self.returning==attempt {self.returning=nil}}
+            let resolved=await driver.application(for:target.pid)
+            guard self.returning==attempt,self.ticket==id,self.session===service else {return}
+            guard resolved==target.bundle else {self.requireSelection();return}
             let front=await driver.current()
             guard self.returning==attempt,self.ticket==id,self.phase == .live,self.driver===driver,
                   self.session===service,self.app.applicationState == .active,self.app.isProtectedDataAvailable,
@@ -855,12 +858,14 @@ import AVFAudio
     private func approveMotion(_ action:Gesture, service:any PhoneCall, id:UUID) async -> Bool {
         let x:Double, y:Double, name:String
         switch action {
-        case .hold(let u,let v): (x,y,name) = (u,v,"Long press")
-        case .pinch(let u,let v,let direction): (x,y,name) = (u,v,"Zoom " + direction.rawValue)
+        case .hold(let u,let v,let t): (x,y,name) = (u,v,"Long press for \(t) seconds")
+        case .pinch(let u,let v,let direction):
+            guard FlightDevice.isPad else {return false}
+            (x,y,name) = (u,v,"Zoom " + direction.rawValue)
         default: return false
         }
         let view=revision, top=pid, start=now
-        guard FlightDevice.isPad,action.valid,session===service,ready(id),let capture,let picture=capture.latestFrame,
+        guard action.valid,session===service,ready(id),let capture,let picture=capture.latestFrame,
               ScreenFrame.hasContrast(picture),
               let panel=capture.pose,let driver,driver.pose==panel,top>0,top != ProcessInfo.processInfo.processIdentifier,
               await service.confirmGesture("\(name) once at \(Int(100*x))% across, \(Int(100*y))% down? Allow only if you requested it."),
@@ -931,7 +936,15 @@ import AVFAudio
             frontWatch?.cancel()
             frontWatch=nil
             let top=try await controlFront(id)
+            // Control Center can start in an app we never opened. Bind its
+            // identity only between matching, validated foreground reads.
+            let bundle=await driver?.application(for:top)
+            guard try await controlFront(id)==top else {throw FlightFault.foreground}
             try activate(id,top:top,after:now)
+            if let bundle {
+                lastApp.opened(bundle,pid:top,at:now)
+                lastApp.observe(top,since:now,at:now)
+            }
             return
         }
         // The picker and local route have already been verified for both
@@ -1185,7 +1198,11 @@ import AVFAudio
             events+=1
             let issued=now
             pace.received(part,at:issued)
-            if case .tap=part {tapped=issued;taps+=1;latencies.append(Int(1000*(issued-origin)))}
+            switch part {
+            case .tap:tapped=issued;taps+=1;latencies.append(Int(1000*(issued-origin)))
+            case .hold:tapped=issued;taps+=1
+            default:break
+            }
             if part.navigation {
                 if case .home=part {lastApp.home()}
                 else {lastApp.opened(requested,pid:launchedPID,at:issued)}
@@ -1484,7 +1501,7 @@ extension FlightLive {
         }
         try checkControl(id)
         guard !FlightDevice.isPad || display != nil else {throw FlightFault.foreground}
-        if let display, FlightDevice.isPad || display.folds {
+        if let display {
             guard let capture else {throw CancellationError()}
             capture.follow(display)
             path.fact("Screens",display.note)

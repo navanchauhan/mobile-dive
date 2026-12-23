@@ -9,6 +9,7 @@ import CoreGraphics
 enum PilotAction: Equatable {
     case home, spotlight, switcher, open(String)
     case tap(CGPoint)
+    case hold(CGPoint, TimeInterval)
     case openLink(CGPoint)
     case drag(CGPoint, CGPoint, TimeInterval)
     case pinch(CGPoint, PinchDirection), longPress(CGPoint)
@@ -24,7 +25,7 @@ enum PilotAction: Equatable {
 
     var changesView: Bool {
         switch self {
-        case .tap, .openLink, .drag, .pinch, .longPress, .home, .spotlight, .switcher, .open: return true
+        case .tap, .hold, .openLink, .drag, .pinch, .longPress, .home, .spotlight, .switcher, .open: return true
         case .type: return false
         case .key(let key): return !["selectall", "backspace"].contains(key)
         }
@@ -94,6 +95,36 @@ struct PilotCursor {
                     y: axis(body["y"], last: prior?.y, limit: height, from: area.minY, across: area.height))
     }
 
+    /// The finger rests before it lifts, so a full-screen post or video turns
+    /// only past the middle, and the first quarter or so moves nothing. A quick
+    /// swipe across much of the screen means the next one.
+    private static func swipe(_ from: CGPoint, _ to: CGPoint, _ time: TimeInterval) -> PilotAction {
+        let way = to.y - from.y
+        guard time < 0.3, (0.4..<0.72).contains(abs(way)), abs(way) > 2 * abs(to.x - from.x) else { return .drag(from, to, time) }
+        let up = way < 0, start = up ? from.y : 1 - from.y
+        let end = max(start - 0.72, 0.12), begin = min(max(start, end + 0.72), 0.85)
+        return .drag(CGPoint(x: from.x, y: up ? begin : 1 - begin), CGPoint(x: to.x, y: up ? end : 1 - end), time)
+    }
+
+    /// A hold can be encoded as several virtual cursor updates. Preview
+    /// only the cursor state, never an action. Reject a mixed batch before
+    /// dispatching its first tap, including when the hold is a right click.
+    func mixesMotion(_ updates: [[String:Any]], now: TimeInterval) -> Bool {
+        var preview = self, positionedOnly = true
+        for (index, update) in updates.enumerated() {
+            let body = update["command"] as? [String:Any] ?? [:]
+            if body["type"] as? String == "computer.text", let text = body["text"] as? String,
+               text.hasPrefix(Self.pinchPrefix) || text.hasPrefix(Self.holdPrefix) { return true }
+            if (body["button"] as? String)?.lowercased() == "right" { return true }
+            switch try? preview.decode(body,now:now) {
+            case .position: break
+            case .action(.hold): return !positionedOnly || index != updates.count-1
+            default: positionedOnly = false
+            }
+        }
+        return false
+    }
+
     mutating func decode(_ body: [String:Any], now: TimeInterval) throws -> PilotCommand {
         guard let kind = body["type"] as? String,
               number(body["count"] ?? 1) == 1, number(body["clicks"] ?? 1) == 1 else { throw Invalid.unsupported }
@@ -111,7 +142,11 @@ struct PilotCursor {
         }
         let link = modifiers == ["cmd"] && (kind == "computer.click" || kind == "computer.move")
         guard modifiers.isEmpty || link,
-              body["button"] == nil || (body["button"] as? String)?.lowercased() == "left" else { throw Invalid.unsupported }
+              body["button"] == nil || body["button"] is String,
+              ["left", "right"].contains((body["button"] as? String ?? "left").lowercased()) else { throw Invalid.unsupported }
+        // What a right click is on a computer, a long press is on a phone.
+        let right = (body["button"] as? String)?.lowercased() == "right"
+        guard !right || (kind == "computer.click" && !link) else { throw Invalid.unsupported }
         switch kind {
         case "computer.inspect": return .inspect
         case "computer.wait", "computer.sleep":
@@ -159,11 +194,14 @@ struct PilotCursor {
             let next = try position(body, relativeTo: point)
             point = next
             if kind == "computer.move" { return .position }
-            return .action(link ? .openLink(next) : .tap(next))
+            return .action(link ? .openLink(next) : right ? .hold(next, Gesture.press) : .tap(next))
         case "computer.drag", "computer.hold":
             guard body["key"] == nil || body["key"] as? String == "left" else { throw Invalid.unsupported }
-            let from = try position(body["from"] as? [String:Any] ?? [:], relativeTo: point)
-            if body["to"] == nil && body["x"] == nil && body["y"] == nil {
+            guard body["from"] == nil || body["from"] is [String:Any],
+                  body["to"] == nil || body["to"] is [String:Any] else { throw Invalid.bounds }
+            let still = body["to"] == nil && (kind == "computer.hold" && body["from"] == nil || body["x"] == nil && body["y"] == nil)
+            let from = try position(body["from"] as? [String:Any] ?? (still ? body : [:]), relativeTo: point)
+            if still {
                 contact = (from, now)
                 point = from
                 return .position
@@ -171,14 +209,14 @@ struct PilotCursor {
             let to = try position(body["to"] as? [String:Any] ?? body, relativeTo: from)
             guard from != to else { throw Invalid.bounds }
             point = to
-            return .action(.drag(from, to, 0.22))
+            return .action(Self.swipe(from, to, 0.22))
         case "computer.release":
             guard let start = contact, let point else { throw Invalid.order }
             let end = try position(body, relativeTo: point)
             self.contact = nil
             self.point = end
-            if start.start == end { return .action(.tap(end)) }
-            return .action(.drag(start.start, end, min(0.55, max(0.18, now - start.began))))
+            if start.start == end { return .action(.hold(end, min(5, max(Gesture.press, now - start.began)))) }
+            return .action(Self.swipe(start.start, end, min(0.55, max(0.18, now - start.began))))
         case "computer.scroll":
             let dx = number(body["dx"] ?? body["delta_x"]) ?? 0
             let dy = number(body["dy"] ?? body["delta_y"] ?? body["y"]) ?? 0
@@ -186,10 +224,10 @@ struct PilotCursor {
             let horizontal = abs(dx) > abs(dy)
             let delta = horizontal ? dx : dy
             // A quick finger loses a little distance before the page follows it.
-            let distance = abs(delta) <= 3 ? 0.09 : (abs(delta) <= 12 ? 0.27 : 0.70)
-            let a = 0.5 + (delta < 0 ? distance : -distance) / 2
-            let from = horizontal ? CGPoint(x: a, y: 0.5) : CGPoint(x: 0.5, y: a)
-            let to = CGPoint(x: 1 - from.x, y: 1 - from.y)
+            // More than the instructions name is a distance in pixels.
+            let distance = abs(delta) <= 3 ? 0.09 : abs(delta) <= 12 ? 0.27 : abs(delta) <= 40 ? 0.70
+                : min(0.70, max(0.09, abs(delta) / Double(horizontal ? width : height)))
+            let (from, to) = Gesture.stroke(distance, ahead: delta < 0, sideways: horizontal, at: point)
             return .action(.drag(from, to, 0.16))
         default: throw Invalid.unsupported
         }
@@ -538,6 +576,7 @@ extension PilotAction {
         case .tap(let p):.tap(p.x,p.y)
         case .longPress(let p):.hold(p.x,p.y)
         case .pinch(let p,let direction):.pinch(p.x,p.y,direction)
+        case .hold(let p,let t):.hold(p.x,p.y,t)
         case .drag(let p,let q,let t):.drag(p.x,p.y,q.x,q.y,t)
         case .type(let text):.text(text)
         case .key("enter"):.enter

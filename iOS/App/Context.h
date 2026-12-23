@@ -29,6 +29,10 @@ FlightNames *flight_names_new(void);
 void flight_names_free(FlightNames *);
 bool flight_names_load(FlightNames *, RRDevice *);
 char *flight_resolve_application(FlightNames *, RRDevice *, const char *name);
+
+// Read-only app identity for a verified foreground PID. Null for Home or
+// unknown. Retain only in the live session. Release with rr_string_free.
+char *flight_application_for_pid(FlightNames *, RRDevice *, int32_t pid);
 #ifdef __cplusplus
 }
 #endif

@@ -52,7 +52,7 @@ import Foundation
         let control = PilotInstructions(width: 1536, height: 1068, pad: true, fromControl: true).text
         check(!control.contains("Start at Home") && control.contains("Stay on the current screen"), "Control Center keeps current app")
         let resumed = PilotInstructions(width: 1536, height: 1068, pad: true, earlier: "{}").text
-        check(fresh.contains("Start at Home") && !resumed.contains("Start at Home"), "fresh session only")
+        check(fresh.contains("Wait for the owner to speak first.") && !fresh.contains("Start at Home") && !resumed.contains("Start at Home"), "fresh session only")
         check(resumed.contains("Stay on the current screen") && !resumed.contains("Afterwards open that app"), "continuation")
         // A layout changes text entry, never the continuation or gesture instructions.
         for id in ["tr-t-k0-osx-qwerty-var", TypingLayout.screen.id] {
@@ -106,7 +106,7 @@ import Foundation
                 let y = Int((area.minY + center.y * area.height) * canvas.height)
                 let hold = "[[skydive:hold:\(x):\(y)]]"
                 guard case .action(let held)? = try? zoom.decode(["type":"computer.text","text":hold],now:0),
-                      case .hold(let a,let b)? = held.phoneGesture else {return check(false,"missing hold")}
+                      case .hold(let a,let b,0.704)? = held.phoneGesture else {return check(false,"missing hold")}
                 check(near(pose.touch(CGPoint(x:a,y:b)),pose.touch(center)), "long press maps through panel turn")
                 for direction in [PinchDirection.zoomIn, .zoomOut] {
                     let text = "[[skydive:zoom:\(direction.rawValue):\(x):\(y)]]"
@@ -233,6 +233,7 @@ import Foundation
         let moved=tap(&open,["x":["relative":105.6],"y":["relative":0]])!
         check(near(moved,CGPoint(x:0.6,y:0.5)),"relative moves are in picture pixels")
         check(open.idle.area==area && open.idle.point==nil,"a fresh cursor keeps the screen's place")
+        open=open.idle
         if case .action(.drag(let a,let b,_))?=try? open.decode(["type":"computer.scroll","dy":-20],now:0) {
             check(near(a,CGPoint(x:0.5,y:0.85)) && near(b,CGPoint(x:0.5,y:0.15)),"scrolls use the whole screen")
         } else {check(false,"scroll")}

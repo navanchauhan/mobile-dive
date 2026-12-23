@@ -74,21 +74,47 @@ enum PinchDirection:String, Codable {
 }
 enum Gesture:Codable, Equatable {
     case tap(Double,Double), drag(Double,Double,Double,Double,Double), text(String), enter, erase
-    case pinch(Double,Double,PinchDirection), hold(Double,Double)
+    case pinch(Double,Double,PinchDirection), hold(Double,Double,Double = 0.704)
     case home, spotlight, switcher, open(String)
     var requiresFreshPicture:Bool {
         switch self {case .pinch,.hold:return true;default:return false}
     }
+    /// Long enough for iOS to open a menu.
+    static let press=0.9
     var navigation:Bool {
         switch self {case .home,.spotlight,.switcher,.open:return true;default:return false}
     }
     var types:Bool {
         switch self {case .text,.enter,.erase:return true;default:return false}
     }
+    /// One stroke that scrolls what is at `place`, the middle of it. High on the
+    /// screen means that something covers the rest, such as a keyboard. A finger
+    /// that starts there moves nothing, so it starts close to `place`.
+    static func stroke(_ far:Double,ahead:Bool,sideways:Bool,at place:CGPoint?)->(CGPoint,CGPoint) {
+        let middle=(sideways ? place?.x:place?.y).map(Double.init) ?? 0.5
+        let lane=min(max((sideways ? place?.y:place?.x).map(Double.init) ?? 0.5,0.1),0.9)
+        let covered = !sideways && middle<0.43
+        // Mirrored for the other way. It ends clear of the clock.
+        let start=min(max((ahead ? middle:1-middle)+min(far/2,ahead && covered ? 0.13:0.35),0.12+min(far,0.3)),0.85)
+        let end=max(start-far,0.12)
+        func point(_ v:Double)->CGPoint {
+            let v=ahead ? v:1-v
+            return sideways ? CGPoint(x:v,y:lane):CGPoint(x:lane,y:v)
+        }
+        return (point(start),point(end))
+    }
+    /// A finger that starts on the bottom edge leaves the app: iOS takes it for
+    /// its own way Home, or to the app before. Start just above it.
+    var staying:Gesture {
+        let edge=0.955
+        guard case let .drag(x,y,u,v,d)=self,y>edge,x != u || v<edge else {return self}
+        return .drag(x,edge,u,min(v,edge),d)
+    }
     var valid:Bool {
         func good(_ x:Double,_ y:Double)->Bool {x.isFinite && y.isFinite && x>=0 && x<1 && y>=0 && y<1}
         switch self {
-        case let .tap(x,y),let .hold(x,y),let .pinch(x,y,_):return good(x,y)
+        case let .tap(x,y),let .pinch(x,y,_):return good(x,y)
+        case let .hold(x,y,d):return good(x,y) && (0.5...5).contains(d)
         case let .drag(x,y,u,v,d):return good(x,y) && good(u,v) && (0.15...0.65).contains(d) && (x != u || y != v)
         case .text(let s):return !LaunchName.reserved(s) && (1...128).contains(s.utf8.count) && !s.unicodeScalars.contains{CharacterSet.controlCharacters.contains($0)}
         case .open(let name):return LaunchName.valid(name)

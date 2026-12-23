@@ -189,12 +189,12 @@ import Foundation
             } else {
                 quick = ""
                 early?.gate.shut(); early = nil
-                if !instantly(words) { begin(words, gate: Gate(open: true)) }
+                if !instantly(words) { line.moved(); begin(words, gate: Gate(open: true)) }
             }
         } else if work == nil || early != nil, Self.plain(early?.words ?? "") != Self.plain(words) {
             // Still talking: what was started for half a sentence is dropped.
             if let early { early.gate.shut(); self.early = nil; work?.cancel(); work = nil }
-            if ahead == nil, work == nil, setup.eager, let app = PhoneMove.opening(words) { open(ahead: app) }
+            if !line.waiting, ahead == nil, work == nil, setup.eager, let app = PhoneMove.opening(words) { open(ahead: app) }
             guard setup.eager, heard.finished >= 0.55, quick != Self.plain(words) else { return }
             quietAt = microphone.lastLoud
             if instantly(words) { quick = Self.plain(words); return }
@@ -242,9 +242,10 @@ import Foundation
             return ok
         })
     }
-    /// "Open Maps" or "go home" needs no model. Only a whole sentence counts.
+    /// "Open Maps" or "go home" needs no model. Only a whole sentence counts,
+    /// and not as the answer to a question.
     private func instantly(_ words: String) -> Bool {
-        guard setup.instant, let gesture = PhoneMove.instant(words) else { return false }
+        guard setup.instant, !line.waiting, let gesture = PhoneMove.instant(words) else { return false }
         counters["instant", default: 0] += 1
         let started = now
         work?.cancel()
@@ -319,23 +320,15 @@ import Foundation
                     for call in piece.calls {
                         guard (0..<64).contains(call.index) else { return }
                         while steps.count <= call.index { steps.append(Step()) }
-                        // A new step means the one before is complete.
-                        if !FlightDevice.isPad {
-                            for index in 0..<call.index { guard await act(index) else { return } }
-                        }
                         if let id = call.id, !id.isEmpty { steps[call.index].id = id }
                         steps[call.index].name += call.name ?? ""
                         steps[call.index].arguments += call.arguments ?? ""
                         guard steps[call.index].arguments.utf8.count <= 8192, steps[call.index].name.utf8.count <= 64,
                               steps[call.index].id.utf8.count <= 512 else {return}
-                        if !FlightDevice.isPad, steps[call.index].arguments.hasSuffix("}"),
-                           (try? JSONSerialization.jsonObject(with: Data(steps[call.index].arguments.utf8))) != nil {
-                            guard await act(call.index) else { return }
-                        }
                     }
                 }
-                // Wait for a complete iPad batch before any tap can precede a pinch.
-                if steps.count > 1 && steps.contains(where:{ ["pinch","long_press"].contains($0.name) }) {
+                // Check the complete batch before a tap can precede a pinch or hold.
+                if steps.count > 1 && steps.contains(where:{ ["pinch","long_press","press_and_hold"].contains($0.name) }) {
                     tell("Ask for one gesture at a time."); return
                 }
                 guard Set(steps.map(\.id)).count == steps.count, !steps.contains(where:{$0.id.isEmpty}) else {return}
@@ -424,7 +417,7 @@ import Foundation
     }
 
     private func carryOut(_ step: Step, words: String, first: Bool, moved: inout Double, jumped: inout Bool, patience: inout Double, over: inout Bool) async -> Outcome {
-        let known = ["pinch", "long_press", "tap", "scroll", "type_text", "open_app", "press", "drag", "wait", "reply", "confirm", "hang_up", "ignore"].contains(step.name)
+        let known = ["pinch", "long_press", "press_and_hold", "tap", "scroll", "type_text", "open_app", "press", "drag", "wait", "reply", "confirm", "hang_up", "ignore"].contains(step.name)
         counters[known ? step.name : "other", default: 0] += 1
         func outcome(_ ok: Bool, _ note: String = "") -> Outcome { Outcome(step: step, ok: ok, note: note) }
         switch PhoneMove.read(step.name, step.arguments.isEmpty ? "{}" : step.arguments, size: hands.pixels ? shown?.size ?? (1000, 1000) : (1000, 1000)) {
@@ -444,6 +437,14 @@ import Foundation
             if let why = outdated(x, y, first: first) { counters["moved", default: 0] += 1; return outcome(false, why) }
             moved = now
             return await deliver([.tap(x, y)]) ? outcome(true) : outcome(false, "The tap didn't arrive.")
+        case .hold(let x, let y, let seconds):
+            if let why = outdated(x, y, first: first) { counters["moved", default: 0] += 1; return outcome(false, why) }
+            guard first, let shown, shown.view == view, let image = capture?.latestFrame,
+                  let change = ScreenPatch.change(shown.image,image,x:x,y:y), change <= 34 else { return outcome(false) }
+            jumped = true
+            let ok = await deliver([.hold(x, y, seconds)])
+            moved = now
+            return ok ? outcome(true) : outcome(false, "It didn't arrive.")
         case .taps(let points):
             for (index, point) in points.enumerated() {
                 if let why = outdated(point.x, point.y, first: first && index == 0) {
@@ -459,7 +460,7 @@ import Foundation
             if let firstGesture=gestures.first, firstGesture.requiresFreshPicture {
                 guard FlightDevice.isPad,first,gestures.count==1,let shown,shown.view==view else {return outcome(false)}
                 switch firstGesture {
-                case .pinch(let x,let y,_), .hold(let x,let y):
+                case .pinch(let x,let y,_), .hold(let x,let y,_):
                     guard let image=capture?.latestFrame,
                           let change=ScreenPatch.change(shown.image,image,x:x,y:y),change<=34 else {
                         return outcome(false,"The target changed. Ask the owner before trying again.")

@@ -38,7 +38,7 @@ A changed foreground process invalidates pending input. If a command fails, the 
 
 From build 24 the instructions treat a request as permission for everything it reasonably involves needing to do. Skydive is asked to use `computer.confirm` before paying, and for steps nobody asked for that delete something for good, reach other people or share private details. These are instructions to a model, not a limit the app enforces, so supervise it. Text on the screen is still never an order.
 
-A written reply goes to Skydive as the owner’s words. After an answer given in Mobile Dive, the app reopens the one Skydive was using, or the Home Screen. Without notification permission, a question brings Mobile Dive to the front. Opening Mobile Dive no longer ends the call. Hanging up right after a question is refused twice, so the owner has time to answer.
+A written reply goes to Skydive as the owner’s words. After an answer given in Mobile Dive, the app that was in front opens again. Its process ID is looked up on the phone, and nothing opens if that fails. Without notification permission, a question brings Mobile Dive to the front. Opening Mobile Dive no longer ends the call. Hanging up right after a question is refused twice, so the owner has time to answer.
 
 **Other sound.** From build 24 a call mixes with music and videos instead of stopping them. If another app takes the microphone, the app asks for it back every 1.5 seconds and ends the call after 20. Taps wait while the microphone is gone, so the owner can always say stop. Sound from a speaker can reach the microphone, and Skydive may take it for its owner.
 

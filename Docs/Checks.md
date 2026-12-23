@@ -166,3 +166,23 @@ Offline tests cover the state of the button, a quick restart, Keychain failures,
 ## 1.0 (30) Action button
 
 On an iPhone 18 Pro with iOS 27.3, calls started from Control Center, from the app, from the Action button and with Siri worked. Offline, the shortcut leaves the app closed once setup is done and opens it otherwise. Not checked separately: the shortcut and the control on the Action button.
+
+## 1.0 (31) Staying in the app
+
+Skydive's instructions said to start at Home, and were sent again after every dropped connection, so a call could leave the app in the middle of a task. They now say to stay in the open app and go Home only when asked. After an answer in Mobile Dive, the app that was in front comes back instead of the Home Screen, and a drag no longer starts on the bottom edge, where iOS takes it for its own way Home.
+
+Skydive and the mix can press and hold, for 0.9 to 5 seconds.
+
+Scrolling failed in two places. Every scroll started at the same height, which is on the keyboard when one is open, so nothing moved and Skydive took it for the end. A swipe of about half the screen didn't turn a full-screen video, because the finger rests before it lifts. A scroll now starts near the place Skydive points at, and a quick long swipe goes far enough.
+
+On an iPhone 18 Pro with iOS 27.3, on the app's own test pages:
+
+| | Before | Now |
+|---|---|---|
+| Large scroll with the keyboard open | 0 points | 277 to 320 points |
+| Skydive's swipe on a full-screen feed | Fell back | 7 of 7 turned the page, and 3 of 3 large scrolls |
+| Large scroll on a whole page | 471 points | 471 points |
+
+The long press was recognized there, a scroll right after it worked, and the app that was in front came back each time.
+
+Skydive was also shown drawn pictures and asked to scroll, open a menu or go to the next video. It sends `computer.move` and then `computer.scroll`, usually with 2, 8 or 20 and sometimes with pixels. A swipe is `computer.move`, `computer.drag` with a button, more moves and `computer.release`. A long press is the same without the moves, with a pause. Up to build 30 that was a tap. The owner then confirmed that scrolling works.

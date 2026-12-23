@@ -24,6 +24,11 @@ enum RouterVault { static func read() -> String? { nil } }
         for bad in [#"{"x":588,"y":0}"#, #"{"x":true,"y":1}"#, #"{"x":1.5,"y":4}"#, #"{"x":1,"y":4,"duration":40}"#] {
             guard case .refused = read("long_press",bad) else {preconditionFailure(bad)}
         }
+        precondition(read("press_and_hold", #"{"target":"Mail","x":294,"y":640}"#) == .hold(0.5, 0.5, Gesture.press) && read("press_and_hold", #"{"x":294,"y":640,"seconds":3}"#) == .hold(0.5, 0.5, 3))
+        for bad in [#"{"x":true,"y":4}"#, #"{"x":588,"y":4}"#, #"{"x":1,"y":2,"seconds":true}"#,
+                    #"{"x":1,"y":2,"seconds":6}"#, #"{"x":1,"y":2,"seconds":-1}"#, #"{"x":1,"y":2,"seconds":"1"}"#] {
+            guard case .refused = read("press_and_hold",bad) else {preconditionFailure(bad)}
+        }
         // To see what is further down, the finger moves up.
         guard case .gestures(let down) = read("scroll", #"{"direction":"down","amount":"page"}"#), case .drag(_, let from, _, let to, _) = down[0], from > to else { preconditionFailure() }
         // Everything a model can ask for is a gesture the phone takes.
@@ -61,7 +66,7 @@ enum RouterVault { static func read() -> String? { nil } }
         precondition(!PhoneMove.farewell("", heard: "Goodbye") && !PhoneMove.farewell("end the call", heard: "Open Maps"))
         // Only a whole sentence is done without a model.
         precondition(PhoneMove.instant("Open the Camera app, please.") == .open("camera") && PhoneMove.instant("Go home.") == .home)
-        for longer in ["Open Calculator and work out 47 times 36.", "Open the last photo in my library", "Go home and rest", "Open"] { precondition(PhoneMove.instant(longer) == nil, longer) }
+        for longer in ["Open Calculator and work out 47 times 36.", "Open the last photo in my library", "Go home and rest", "Home", "Open"] { precondition(PhoneMove.instant(longer) == nil, longer) }
         // An app named first can open before the sentence ends.
         precondition(PhoneMove.opening("Open Notes and") == "notes" && PhoneMove.opening("In the Maps app, how long") == "maps")
         for early in ["Open Notes", "Open the last photo in my library and", "In a minute remind me", "What's in Maps, and"] { precondition(PhoneMove.opening(early) == nil, early) }

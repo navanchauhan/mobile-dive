@@ -89,6 +89,9 @@ class Feed {
         precondition(t.lastApp.target(at:t.now)?.bundle=="a.b")
         t.adopt(FlightScene(ok:true,pid:52),since:12)
         precondition(t.lastApp.destination == .unknown)
+        t.adopt(FlightScene(ok:true,pid:own),since:12)
+        precondition(t.lastApp.target(at:t.now)==nil)
+        t.pid=52
         // A stale answer that stays after an app was opened is reported once.
         t.stranger=52;t.switches=1
         t.adopt(FlightScene(ok:true,pid:52),since:12)

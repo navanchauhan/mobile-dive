@@ -28,6 +28,8 @@ private final class Capture {
     func issueHomeFromFlight(before:Double,stranger:Int32?) async ->Sent {
         actions.append(.home);transition?();return .sent
     }
+    var identity:String?="fixture"
+    func application(for pid:Int32) async -> String? { pid==42 ? identity : nil }
     var sample:(()->Void)?
     func readPose() async ->ScreenPose? {pose}
     func current(budget:UInt32) async ->FlightScene? {sample?();return await current()}
@@ -147,7 +149,17 @@ private final class Stub {
         try openTask()
         try await connected(ticket,fromControl:true)
         precondition(pid==42 && session!.armed && phase == .live)
+        precondition(lastApp.target(at:now)?.bundle=="fixture")
         await expect([])
+        front(own)
+        ask=Ask();allow(false)
+        await expect([.open("App")])
+        front(42);front(own)
+        driver?.identity="reused.pid"
+        precondition(reply("never target another process"))
+        await expect([])
+        precondition(needsInstruction && lastApp.destination == .unknown)
+        print("Passed control return to verified initial app and refusal after PID reuse")
         try book!.begin(.tap(0.4,0.4))
         try book!.interrupt(.disconnected)
         phase = .idle

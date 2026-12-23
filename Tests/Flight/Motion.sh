@@ -69,6 +69,12 @@ cat >>"$w/Pinch.swift" <<'SWIFT'
             await send(.sent,d.pose,.hold(0.4,0.6))
             let held=swipes.last!
             precondition(held.0==start.x && held.1==start.y && held.2==start.x && held.3==start.y && held.4==704)
+            await send(.sent,d.pose,.hold(0.4,0.6,Gesture.press))
+            precondition(swipes.last!.4==900)
+            await send(.changed,d.pose,.hold(0.4,0.6,6))
+            await send(.sent,d.pose,.drag(0.4,0.99,0.7,0.99,0.2))
+            let safe=swipes.last!,a=pose(t).touch(CGPoint(x:0.4,y:0.955)),b=pose(t).touch(CGPoint(x:0.7,y:0.955))
+            precondition(safe.0==a.x && safe.1==a.y && safe.2==b.x && safe.3==b.y)
             await send(.sent,d.pose,.drag(0.4,0.6,0.7,0.3,0.4))
             let drag=swipes.last!
             precondition(drag.0==start.x && drag.1==start.y && drag.2==end.x && drag.3==end.y && drag.4==400)
@@ -81,22 +87,22 @@ cat >>"$w/Pinch.swift" <<'SWIFT'
         }
         accepted=false
         await send(.uncertain,d.pose)
-        precondition(calls.count==9 && taps.count==4 && swipes.count==8 && releases==21)
+        precondition(calls.count==9 && taps.count==4 && swipes.count==16 && releases==29)
         for success in [true,false] {
             accepted=success
             let (receipt,pid)=await d.issueTracked(.open("App"),app:"fixture",before:.infinity,display:nil)
             precondition((receipt == .sent) == success && pid == (success ? 42:nil))
         }
-        precondition(releases==23)
+        precondition(releases==31)
         UserDefaults.standard.register(defaults: [TypingLayout.preference: "tr-t-k0-osx-qwerty-var"])
         await send(.sent,d.pose,.text("iİıI"))
         await send(.changed,pose(0),.text("iİıI"))
         await send(.changed,d.pose,.text("iİıI🧭"))
         await send(.changed,d.pose,.text("[[skydive:zoom:in:100:200]]"))
-        precondition(typed == [[0x34,0x134,0x0C,0x10C]] && releases == 24)
+        precondition(typed == [[0x34,0x134,0x0C,0x10C]] && releases == 32)
         print("PASS Turkish Q at the native boundary, rotated layout, partial text and reserved commands refused")
         print("PASS activation PID accepted only on success")
-        print("PASS FlightDriver.issue with simulated native boundary. Both directions in 4 rotations, cancelled, expired, changed or missing pose, invalid center and uncertain delivery. 21 calls and 21 releases including tap, long press and drag. No typing or retry.")
+        print("PASS FlightDriver.issue with simulated native boundary. Both directions in 4 rotations, cancelled, expired, changed or missing pose, invalid center and uncertain delivery. 29 calls and 29 releases including tap, long press and drag. No typing or retry.")
     }
 }
 SWIFT
