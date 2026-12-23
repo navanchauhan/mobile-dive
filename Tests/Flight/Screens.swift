@@ -77,6 +77,10 @@ import Foundation
                 var zoom = PilotCursor(width: w, height: h, allowsPinch: true).showing(area).idle
                 let x = Int((area.minX + center.x * area.width) * canvas.width)
                 let y = Int((area.minY + center.y * area.height) * canvas.height)
+                let hold = "[[skydive:hold:\(x):\(y)]]"
+                guard case .action(let held)? = try? zoom.decode(["type":"computer.text","text":hold],now:0),
+                      case .hold(let a,let b)? = held.phoneGesture else {return check(false,"missing hold")}
+                check(near(pose.touch(CGPoint(x:a,y:b)),pose.touch(center)), "long press maps through panel turn")
                 for direction in [PinchDirection.zoomIn, .zoomOut] {
                     let text = "[[skydive:zoom:\(direction.rawValue):\(x):\(y)]]"
                     guard case .action(let action)? = try? zoom.decode(["type":"computer.text","text":text],now:0),

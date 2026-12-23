@@ -3,6 +3,43 @@ import XCTest
 @MainActor final class UI: XCTestCase {
     private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
 
+    func testTaskMemory() {
+        let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready")
+        button(app, "flight.memory").tap()
+        let objective = app.textFields["task.original"]
+        XCTAssertTrue(objective.waitForExistence(timeout: 6))
+        objective.tap()
+        objective.typeText("Blue marker")
+        button(app, "task.save").tap()
+        XCTAssertTrue(app.navigationBars["Task saved"].waitForExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        button(app, "flight.memory").tap()
+        XCTAssertTrue(objective.waitForExistence(timeout: 6))
+        XCTAssertEqual(objective.value as? String, "Blue marker")
+        XCTAssertFalse(app.buttons["task.resume"].isEnabled)
+        let step = app.textFields["task.next"]
+        step.tap()
+        step.typeText("Inspect only")
+        button(app, "task.resume").tap()
+        visible(app, "Share your screen")
+        button(app, "flight.stop").tap()
+        button(app, "flight.memory").tap()
+        let clear = app.buttons["task.clear"]
+        XCTAssertTrue(objective.waitForExistence(timeout: 8))
+        for _ in 0..<3 where !clear.isHittable { app.swipeUp() }
+        button(app, "task.clear").tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "identifier == 'task.confirmClear' OR label == 'Clear memory'")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 6))
+        confirm.tap()
+        button(app, "flight.memory").tap()
+        XCTAssertTrue(objective.waitForExistence(timeout: 6))
+        XCTAssertNotEqual(objective.value as? String, "Blue marker")
+        app.terminate()
+        let live = open("--test-paired", "--test-signed-in", "--test-preview", "listening")
+        button(live, "flight.pause").tap()
+        button(live, "flight.memory")
+    }
     func testIPadFullScreen() throws {
         try XCTSkipUnless(device == "iPad")
         let app = open()
@@ -191,10 +228,33 @@ import XCTest
         visible(app, "Your own mix with Claude Opus 5.6")
         capture(app, "ai-settings")
     }
+    // A full swipe in the iPad sheet can place the target under its
+    // translucent navigation bar even while XCTest reports it as hittable.
+    private func revealSettingsRow(_ app: XCUIApplication, _ name: String) {
+        guard device == "iPad" else { return }
+        let scroll = app.scrollViews.containing(.button, identifier: name).firstMatch
+        let row = app.buttons[name].firstMatch
+        let bar = app.navigationBars["Settings"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 10))
+        XCTAssertTrue(bar.waitForExistence(timeout: 6))
+        for _ in 0..<4 {
+            let top = bar.frame.maxY + 12
+            if row.frame.minY > top && row.frame.maxY < scroll.frame.maxY - 18 && row.isHittable { return }
+            let down = row.frame.minY <= top
+            let from = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.40 : 0.73))
+            let to = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.73 : 0.40))
+            from.press(forDuration: 0.08, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.35)
+        }
+        XCTFail("Could not fully expose the Settings row")
+    }
     func testForegroundTouch() {
-        let app = open("--test-paired")
+        // A previous signed-in test can leave completedSetup set. Exercise
+        // the same unfinished setup and automatic check in every test order.
+        let app = open("--test-paired","--test-preview","paired")
         defer { app.terminate() }
+        button(app,"flight.connect")
         button(app,"flight.settings").tap()
+        revealSettingsRow(app, "flight.test")
         button(app,"flight.test")
         capture(app,"settings")
         button(app,"flight.test").tap()
@@ -220,6 +280,7 @@ import XCTest
         defer { app.terminate() }
         if app.buttons["flight.skip"].exists { button(app,"flight.skip").tap() }
         button(app,"flight.settings").tap()
+        revealSettingsRow(app, "flight.check")
         button(app,"flight.check").tap()
         visible(app,"Controls verified")
         button(app,"flight.start")

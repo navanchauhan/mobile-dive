@@ -29,6 +29,10 @@ import Foundation
         notices.finish("Connection lost")
         try await Task.sleep(for: .milliseconds(80))
         precondition(got.count == 4 && got.last == .issue("Connection lost"))
+        notices.answer("Do not forward this to a new call")
+        notices.interrupt()
+        try await Task.sleep(for:.milliseconds(80))
+        precondition(got.count == 4)
         print("Passed answer coalescing, issue suppression, recovery, hangup and interruption checks")
     }
 }

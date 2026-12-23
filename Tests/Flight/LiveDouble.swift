@@ -154,6 +154,18 @@ enum RouterProbe {
     }
     func foreground() {}
     func locked() { stop() }
+    @Published var needsInstruction = false
+    private let store = TaskStore()
+    func savedTask() throws -> TaskRecord? { try store.load(scope: "fixture") }
+    func saveTask(_ notes: TaskNotes, id: UUID?, evidence: TaskRecord.Review?) throws -> UUID {
+        try store.save(notes, scope: "fixture", id: id, evidence: evidence)
+    }
+    func clearTask() throws { try store.clear() }
+    func resumeTask(_ id: UUID, step: String) {
+        guard let saved = try? savedTask(), saved.id == id, !step.isEmpty, saved.unresolved == 0 else { return }
+        start()
+    }
+    func pauseTask() { stop() }
     func start() {
         precondition(signedIn && !signingIn && phase == .idle)
         phase = .sharing

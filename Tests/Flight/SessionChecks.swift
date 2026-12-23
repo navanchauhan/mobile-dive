@@ -142,6 +142,7 @@ import CoreText
         try await errors()
         try await questions(fixture)
         try await pinches(fixture)
+        try await continuity(fixture)
         try await longRun(fixture)
         try await test.message(["type":"session.closed"])
         precondition(test.ended && test.fault==nil)
@@ -188,7 +189,15 @@ extension SessionChecks {
         s.present()
         try await send([("fresh",click)],["succeeded"])
         precondition(s.taps==1 && driver.attempts==3)
-        print("Passed iPad pinch delivery, iPhone refusal, bounds, mixed batches, duplicate suppression and fresh-frame checks")
+        let hold = ["type":"computer.text","text":"[[skydive:hold:360:640]]"]
+        s.present()
+        try await send([("combined",hold),("after",click)],["failed","failed"])
+        s.present()
+        try await send([("hold",hold)],["succeeded"])
+        try await send([("hold",hold)],["succeeded"])
+        try await send([("staleHold",click)],["failed"])
+        precondition(driver.last == .hold(0.5,0.5) && driver.attempts==4 && s.sentAt==0)
+        print("Passed iPad long press and pinch delivery, iPhone refusal, bounds, mixed batches, duplicate suppression and fresh-frame checks")
     }
     static let click:[String:Any]=["type":"computer.click","x":360,"y":230]
     static func ready(_ ids:[String])->[String:Any] {
@@ -392,17 +401,20 @@ final class Sink {
     }
 }
 final class TestDriver {
+    var onIssue: (() -> Void)?
     var last:Gesture?
     enum Outcome {case changed,uncertain,sent}
     var reads=0,attempts=0,result=Outcome.sent,times=[Double]()
     func issue(_ c:Gesture,app:String?,before:Double,display:Int?)async->Outcome {
         last=c
+        onIssue?()
         attempts+=1;times.append(ProcessInfo.processInfo.systemUptime);return result
     }
     func resolve(_ name:String)async->String?{nil}
     func current()async->FlightScene?{ reads+=1;return FlightScene(ok:true,pid:42) }
 }
 final class TestSession {
+    var book: TaskBook?
     var counters=[String:Int]()
     var onStep:((SessionStep)->Void)?
     var scrolling=false
@@ -451,7 +463,8 @@ final class TestSession {
     }
     var onAnswer:((String)->Void)?
     var rejected=0,taps=0,events=0,switches=0,latencies=[Int]()
-    func check(_ id:UUID)throws {precondition(id==ticket)}
+    var crashed = false
+    func check(_ id:UUID)throws {if crashed {throw CancellationError()};precondition(id==ticket)}
     /// The controls are being repaired. The screen still arrives.
     var repairing=false
     func mediaReady(_ id:UUID)->Bool {id==ticket && !ended}

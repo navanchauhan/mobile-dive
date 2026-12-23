@@ -13,3 +13,4 @@ trap 'rm -r "$work"' EXIT
 } > "$work/Screens.swift"
 swiftc -swift-version 5 -parse-as-library iOS/App/{LaunchName,Channel,ScreenFrame,ScreenPose,SkydiveRenderer,PilotAction}.swift "$work/Screens.swift" -o "$work/check"
 "$work/check"
+bash Tests/Flight/Motion.sh

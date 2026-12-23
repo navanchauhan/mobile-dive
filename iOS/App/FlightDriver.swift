@@ -203,6 +203,12 @@ final class FlightDriver:@unchecked Sendable {
             case let .tap(x,y):
                 let at=spot(CGPoint(x:x,y:y))
                 p=rr_device_tap(d,at.x,at.y)
+            case let .hold(x,y):
+                guard let display else {return .changed}
+                let at=display.touch(CGPoint(x:x,y:y))
+                guard at.x>0,at.y>0,at.x<1,at.y<1 else {return .changed}
+                // The native swipe keeps the contact down across all 44 frames.
+                p=rr_device_swipe(d,at.x,at.y,at.x,at.y,704)
             case let .pinch(x,y,direction):
                 guard let at=display?.pinchCenter(CGPoint(x:x,y:y)) else {return .changed}
                 p=rr_device_pinch(d,at.x,at.y,direction.scale,0,400)

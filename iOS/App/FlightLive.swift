@@ -79,7 +79,76 @@ import AVFAudio
     private var connected:Bool {brain.routed ? RouterVault.saved : account.signedIn}
     func use(_ next:Brain){
         guard phase == .idle,!signingIn,next != brain else {return}
+        try? clearTask()
         Brain.chosen=next;brain=next;signedIn=connected;lastAnswer=nil;dismissError()
+    }
+    private let taskStore = TaskStore()
+    private var book: TaskBook?
+    private var requestedTask: UUID?
+    private var resumeGate = ResumeGate()
+    private var observedFrame = 0.0
+    @Published private(set) var needsInstruction = false
+    private var taskScope: String {
+        let provider = brain.routed ? "mix/" + TaskIdentity.backend(RouterSetup.saved) : "skydive"
+        return TaskIdentity.scope(provider)
+    }
+    func savedTask() throws -> TaskRecord? {
+        guard signedIn, phase == .idle, app.isProtectedDataAvailable else { throw TaskStore.Problem.unavailable }
+        return try taskStore.load(scope:taskScope)
+    }
+    func clearTask() throws {
+        guard phase == .idle else { throw TaskStore.Problem.unavailable }
+        TaskIdentity.rotate()
+        requestedTask=nil; resumeGate=ResumeGate(); needsInstruction=false; lastAnswer=nil
+        try taskStore.clear()
+    }
+    func saveTask(_ notes:TaskNotes, id:UUID?, evidence:TaskRecord.Review?) throws -> UUID {
+        guard phase == .idle, signedIn, app.isProtectedDataAvailable, notes.valid else { throw TaskStore.Problem.invalid }
+        return try taskStore.save(notes, scope:taskScope, id:id, evidence:evidence)
+    }
+    func resumeTask(_ id:UUID, step:String) {
+        guard phase == .idle, let task=try? savedTask(),task.id==id,task.unresolved==0 else {return}
+        var gate=ResumeGate()
+        gate.interrupt(at:now)
+        guard gate.request(step,at:now) else {return}
+        start(task:id,gate:gate)
+    }
+    func pauseTask() {
+        guard phase == .live else {return}
+        follow=nil; tries=9
+        finish(nil,code:"paused")
+    }
+    private func openTask() throws {
+        let task:TaskRecord
+        if let requestedTask {
+            guard let saved=try taskStore.load(scope:taskScope),saved.id==requestedTask,saved.unresolved==0 else {
+                throw TaskStore.Problem.invalid
+            }
+            task=saved
+        } else { task=TaskRecord(scope:taskScope) }
+        let fresh=TaskBook(record:task,store:taskStore,scope:{ [weak self] in self?.taskScope ?? "" })
+        try fresh.activate()
+        book=fresh
+    }
+    private func memoryFailure(){
+        follow=nil
+        finish(.session("Task memory is unavailable. Check the last action before starting again."),code:"task-memory")
+    }
+    private func tryResume(_ id:UUID, service:any PhoneCall) {
+        guard resumeGate.waiting,session===service,ready(id),let capture,let frame=capture.latestFrame,
+              let driver,driver.pose==capture.pose,(!FlightDevice.isPad || capture.pose != nil),
+              pid>0,pid != ProcessInfo.processInfo.processIdentifier,now-lastContext<1.5,
+              now-observedFrame<2,observedFrame<=capture.lastFrameAt,ScreenFrame.hasContrast(frame),let book,book.matchesScope,
+              let words=resumeGate.take(frame:observedFrame,foreground:lastContext,changed:changed,valid:service.alive)
+        else {return}
+        service.fence()
+        guard service.say(words) else {
+            resumeGate.interrupt(at:now);needsInstruction=true
+            notices.issue("Open Mobile Dive and enter the next step again.")
+            return
+        }
+        book.typed(words)
+        askedAt=now; needsInstruction=false; status=""
     }
     private func dial()->any PhoneCall {
         brain.routed ? RouterCall(setup:.saved) : PhoneSession()
@@ -126,7 +195,16 @@ import AVFAudio
         desk.withdraw()
     }
     @discardableResult func reply(_ words:String)->Bool {
+        if resumeGate.waiting {
+            guard phase == .live, needsInstruction, app.applicationState == .active,
+                  resumeGate.request(words,at:now) else {return false}
+            needsInstruction=false;askedAt=now
+            status="Waiting for a fresh screen…"
+            goBack()
+            return true
+        }
         guard phase == .live,session?.say(words)==true else {return false}
+        book?.typed(words)
         askedAt=now
         voice.stop()
         goBack()
@@ -135,8 +213,10 @@ import AVFAudio
     /// Back to where Skydive was working, once the owner has answered here.
     private func goBack(){
         guard phase == .live,app.applicationState == .active,let driver else {return}
-        let place=lastApp
-        Task {_=await driver.issue(place==nil ? .home:.open("App"),app:place,before:now+3)}
+        let place=lastApp,id=ticket
+        Task {
+            guard self.ticket==id,self.phase == .live,self.driver===driver else {return}
+            _=await driver.issue(place==nil ? .home:.open("App"),app:place,before:now+3)}
     }
     /// Without notifications there is no other way to show a question.
     private func comeForward() async {
@@ -147,6 +227,7 @@ import AVFAudio
     func clear(){guard phase == .idle else {return};dismissError();lastAnswer=nil}
     func pairingChanged(){
         guard phase == .idle else {return}
+        try? clearTask()
         needsPairing=false;installedHere=false;checked=false;readyForLogin=false;supportStep = .idle;fault=nil
     }
     /// With `next`, that account also becomes the one in use. Leaving the
@@ -178,6 +259,7 @@ import AVFAudio
     }
     func signOut(){
         guard !signingIn,phase == .idle else {return}
+        try? clearTask()
         do {if brain.routed {try RouterVault.clear()} else {try account.logout()};signedIn=false;lastAnswer=nil;dismissError()}
         catch {explain(.account("Unlock your phone and try again."))}
     }
@@ -201,10 +283,12 @@ import AVFAudio
             try? d.write(to:URL.documentsDirectory.appending(path:"flight-live.json"),options:[.atomic,.completeFileProtection])
         }
     }
-    func start(){
+    func start(){start(task:nil,gate:ResumeGate())}
+    private func start(task:UUID?,gate:ResumeGate){
         guard signedIn,phase == .idle,!signingIn,app.applicationState == .active,app.isProtectedDataAvailable else {return}
         guard PairStore.present else {explain(.pairSaved);return}
         guard AVAudioApplication.shared.recordPermission != .denied else {explain(.microphone);return}
+        requestedTask=task;resumeGate=gate;needsInstruction=false
         fresh()
         begin(test:false)
     }
@@ -555,6 +639,8 @@ import AVFAudio
         }
         screen.onReady={ [weak self,weak service,weak screen] in
             guard let self,self.ticket==id,let service,let screen else {return}
+            do {try self.openTask()} catch {self.memoryFailure();return}
+            (service as? RouterCall)?.book=self.book
             self.phase = .connecting;self.status="Tap outside the sharing panel to continue."
             self.voice.prepare()
             self.audit("sharing")
@@ -569,11 +655,12 @@ import AVFAudio
                     path.mark("pre-service")
                     self.status="Keep Mobile Dive open."
                     self.audit("connecting")
-                    try await service.connect(account:self.account,capture:screen,earlier:nil)
+                    try await service.connect(account:self.account,capture:screen,earlier:self.requestedTask == nil ? nil : self.book?.context())
                 } catch is CancellationError {if self.ticket==id {self.stop()}}
                 catch {self.dropped(id,service,self.readable(error),code:self.knownPhase=="opening-home" ? "home-failed":"service-failed")}
             }
         }
+        desk.call = UUID()
         wire(service,id)
         service.onConnected={ [weak self] in
             guard let self else {throw CancellationError()}
@@ -583,45 +670,101 @@ import AVFAudio
         screen.present()
     }
     private func wire(_ service:any PhoneCall,_ id:UUID){
-        service.valid={ [weak self] in self?.mediaReady(id)==true }
+        observedFrame=0
+        if let mix=service as? RouterCall {
+            mix.book=book
+            mix.acceptsSpeech={ [weak self,weak service] in
+                guard let self,let service,self.session===service else {return false}
+                return !self.resumeGate.waiting
+            }
+        }
+        service.valid={ [weak self,weak service] in
+            guard let self,let service,self.session===service else {return false}
+            return self.mediaReady(id)
+        }
         service.clear={ [weak self] in self?.ready(id)==true }
-        service.onAnswer={ [weak self] value in
-            guard let self,self.ticket==id else {return}
+        service.onAnswer={ [weak self,weak service] value in
+            guard let self,let service,self.session===service,self.ticket==id,!self.resumeGate.waiting else {return}
             self.lastAnswer=value
             self.notices.answer(value)
         }
-        service.onStep={ [weak self] event in
-            guard let self,self.ticket==id,!self.recovery.paused else {return}
+        service.onStep={ [weak self,weak service] event in
+            guard let self,let service,self.session===service,self.ticket==id,!self.recovery.paused else {return}
             switch event {
             case .failed:break
             case .success:self.notices.recovered()
             case .review:self.notices.issue("Skydive skipped a step it isn’t allowed to take. Tell it what to do instead.")
             }
         }
-        service.onFrame={ [weak self] in if self?.ticket==id {self?.frames+=1} }
+        service.onFrame={ [weak self,weak service] captured in
+            guard let self,let service,self.ticket==id,self.session===service else {return}
+            self.observedFrame=captured
+            self.frames+=1
+            if self.resumeGate.waiting {self.tryResume(id,service:service)}
+        }
         service.onError={ [weak self,weak service] reason in
             if let self,let service {self.dropped(id,service,reason,code:"service-end")}
         }
-        service.onHangup={ [weak self] in if self?.ticket==id {self?.finish(nil,code:"hangup")} }
-        service.onAsk={ [weak self] request in
-            guard let self,self.ticket==id,self.phase == .live else {return false}
+        service.onHangup={ [weak self,weak service] in
+            guard let self,let service,self.session===service,self.ticket==id,!self.resumeGate.waiting else {return}
+            self.finish(nil,code:"hangup")
+        }
+        service.onAsk={ [weak self,weak service] request in
+            guard let self,let service,self.session===service,self.ticket==id,self.phase == .live,!self.resumeGate.waiting else {return false}
+            do {try self.book?.approval(true)} catch {self.memoryFailure();return false}
             self.ask=request
             self.speak("Is this OK? "+request.text)
             if self.app.applicationState != .active,await !self.desk.show(request) {await self.comeForward()}
-            return self.ticket==id
+            return self.ticket==id && self.session===service
         }
-        service.onAsked={ [weak self] request in
-            guard let self,self.ask?.id==request.id || self.ask==nil else {return}
+        service.onAsked={ [weak self,weak service] request in
+            guard let self,let service,self.ticket==id,self.session===service,self.ask?.id==request.id || self.ask==nil else {return}
+            do {try self.book?.approval(false)} catch {self.memoryFailure();return}
             self.ask=nil
             self.desk.withdraw()
         }
         service.onTrouble={ [weak self] note in
             if self?.ticket==id {self?.link?.mark("skydive-said",note:note)}
         }
-        service.perform={ [weak self] action in
-            guard let self else {throw CancellationError()}
-            return try await self.deliver(action,id:id)
+        service.perform={ [weak self,weak service] action in
+            guard let self,let service,self.session===service,self.ticket==id else {throw CancellationError()}
+            guard !self.resumeGate.waiting,self.book != nil,self.ask == nil else {return false}
+            if action.requiresFreshPicture {
+                guard await self.approveMotion(action, service:service, id:id) else {return false}
+            }
+            do {
+                let ok=try await self.deliver(action,id:id)
+                if self.ticket==id,(self.book?.record.unresolved ?? 0) > 0 {
+                    self.finish(.session("Check the last action in Task memory before continuing."),code:"uncertain")
+                }
+                return ok
+            } catch let error as TaskStore.Problem {
+                if self.ticket==id {self.memoryFailure()}
+                throw error
+            }
         }
+    }
+    /// Voice is opaque on Skydive. A model-authored command cannot establish
+    /// intent to pinch or hold. Bind one owner answer to the same visible target.
+    private func approveMotion(_ action:Gesture, service:any PhoneCall, id:UUID) async -> Bool {
+        let x:Double, y:Double, name:String
+        switch action {
+        case .hold(let u,let v): (x,y,name) = (u,v,"Long press")
+        case .pinch(let u,let v,let direction): (x,y,name) = (u,v,"Zoom " + direction.rawValue)
+        default: return false
+        }
+        let view=revision, top=pid, start=now
+        guard FlightDevice.isPad,action.valid,session===service,ready(id),let capture,let picture=capture.latestFrame,
+              ScreenFrame.hasContrast(picture),
+              let panel=capture.pose,let driver,driver.pose==panel,top>0,top != ProcessInfo.processInfo.processIdentifier,
+              await service.confirmGesture("\(name) once at \(Int(100*x))% across, \(Int(100*y))% down? Allow only if you requested it."),
+              self.session===service,ready(id),!Task.isCancelled,
+              let front=await driver.current(),front.valid,front.pid==top,
+              self.session===service,ready(id),!Task.isCancelled,revision==view,self.driver===driver,
+              panel==capture.pose,driver.pose==panel,capture.lastFrameAt>start,now-capture.lastFrameAt<2,
+              let fresh=capture.latestFrame,ScreenFrame.hasContrast(fresh),let change=ScreenPatch.change(picture,fresh,x:x,y:y),change<=34
+        else {return false}
+        return true
     }
     /// The owner is still sharing, so a call that dropped is dialled again on
     /// the same screen and microphone. Nothing that was planned is repeated.
@@ -632,32 +775,44 @@ import AVFAudio
         guard phase == .live,rejoins<3,service.mayRejoin,let capture,capture.latestFrame != nil,now-capture.lastAudioAt<3 else {
             finish(reason,code:code);return
         }
+        do {try book?.interrupt(.disconnected)} catch {memoryFailure();return}
+        guard book?.record.unresolved==0 else {
+            finish(.session("The last input may have arrived. Review Task memory before continuing."),code:"uncertain")
+            return
+        }
+        resumeGate.interrupt(at:now)
+        lastApp=nil;lastAnswer=nil;needsInstruction=false
         rejoins+=1
         askedAt=max(askedAt,service.busyAt)
         lineUp = .infinity
         link?.mark("rejoin",note:code)
         ask=nil;desk.withdraw()
         let next=dial(), wait=rejoins
-        next.resume(after:service)
         service.close()
         session=next
         microphone.use(next.voice)
+        notices.interrupt()
+        desk.call = UUID()
         wire(next,id)
         next.onConnected={ [weak self,weak next] in
-            guard let self,let next else {throw CancellationError()}
+            guard let self,let next,self.session===next,self.ticket==id else {throw CancellationError()}
+            do {try self.book?.activate()} catch {self.memoryFailure();throw CancellationError()}
             try self.check(id)
             self.revision &+= 1;self.changed=self.now
             next.changeView(self.revision,after:self.now-0.001)
             next.arm()
             self.lineUp=self.now
+            self.needsInstruction=true
+            self.status="Reconnected. Type the next step to continue."
+            self.notices.issue("Reconnected. Open Mobile Dive and type the next step.")
             self.link?.mark("rejoined")
         }
-        let earlier=lastAnswer
+        guard let earlier=book?.context() else {memoryFailure();return}
         call=Task {
             do {
                 try await Task.sleep(for:.milliseconds(500*wait*wait))
                 try self.check(id)
-                try await next.connect(account:self.account,capture:capture,earlier:earlier ?? "")
+                try await next.connect(account:self.account,capture:capture,earlier:earlier)
             } catch is CancellationError {}
             catch {self.dropped(id,next,self.readable(error),code:"rejoin-failed")}
         }
@@ -799,6 +954,7 @@ import AVFAudio
     private func tick(_ id:UUID){
         if !app.isProtectedDataAvailable {stop();return}
         if let capture {level=capture.level}
+        if resumeGate.waiting,let session {tryResume(id,service:session)}
         if phase != .live {
             if case .downloading = supportStep {return} // Its own limits apply.
             if now-launched >= (preparing ? 260 : 170) {finish(.setupTimeout,code:"timeout")}
@@ -841,9 +997,14 @@ import AVFAudio
         // again here cost up to 0.95 s in front of a tap on a heavy web page.
         let deadline=origin+(command.navigation ? 4.5:1.55)
         guard now<deadline,open(),revision==view,service.alive else {rejected+=1;return false}
+        guard session===service,!Task.isCancelled else {return false}
+        do {try book?.begin(command)} catch {throw TaskStore.Problem.unavailable}
         if command.navigation {arriving=deadline}
         let sent=await driver.issue(command,app:requested,before:deadline,display:capture.pose)
         try check(id)
+        guard session===service else {return false}
+        do {try book?.resolve(sent == .sent ? .delivered : sent == .changed ? .notSent : .unknown)}
+        catch {throw TaskStore.Problem.unavailable}
         guard sent == .sent else {arriving=0;rejected+=1;return false}
         events+=1
         if case .tap=command {tapped=now;taps+=1;latencies.append(Int(1000*(now-origin)))}
@@ -872,6 +1033,13 @@ import AVFAudio
             let message = code=="quiet" ? "The call ended after 2 minutes without a request." : reason?.message
             notices.finish(message)
         }
+        if let book {
+            let end:TaskRecord.Status = code=="paused" ? .paused :
+                (["stopped","hangup","share-ended"].contains(code) ? .stopped : .interrupted)
+            try? book.close(end)
+            self.book=nil
+        }
+        if follow==nil {requestedTask=nil;resumeGate=ResumeGate();needsInstruction=false}
         voice.finish()
         ticket=UUID()
         app.isIdleTimerDisabled=false

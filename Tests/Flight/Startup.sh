@@ -185,6 +185,7 @@ struct FlightScene {let valid:Bool;var pid:Int32?;var reason:String?}
     func finish(_ problem:FlightFault?,code:String){fault=problem;audit(code);watchdog?.cancel()}
     func stop(){finish(nil,code:"stop")}
 SWIFT
+echo '    var requestedTask:UUID?, resumeGate=ResumeGate(), needsInstruction=false' >> "$swiftfile"
 sed -n '/^    func start(){/,/^    private func present(_ id:UUID){/p' iOS/App/FlightLive.swift | sed '$d' >> "$swiftfile"
 echo '}' >> "$swiftfile"
 cat iOS/App/StartGate.swift >> "$swiftfile"
@@ -316,7 +317,7 @@ cat >> "$swiftfile" <<'SWIFT'
     }
 }
 SWIFT
-swiftc -swift-version 5 -parse-as-library iOS/App/{Brain,FlightOpening,FlightFault,FlightSupport,FlightConnector,ScreenPose}.swift "$swiftfile" -o "$work/start-check"
+swiftc -swift-version 5 -parse-as-library iOS/App/{LaunchName,Channel,TaskMemory,Brain,FlightOpening,FlightFault,FlightSupport,FlightConnector,ScreenPose}.swift "$swiftfile" -o "$work/start-check"
 # Most of the time is spent in real waits, so run the scenarios side by side.
 "$work/start-check" --list > "$work/list"
 xargs -P 12 -I{} sh -c '"$1" "$2" 2>&1 || echo "FAIL $2"' _ "$work/start-check" {} < "$work/list" > "$work/results"

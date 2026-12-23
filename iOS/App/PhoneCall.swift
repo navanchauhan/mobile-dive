@@ -31,15 +31,13 @@ extension SoloAudio: VoiceInput {}
     var onAsk: ((OwnerAsk) async -> Bool)? { get set }
     var onAsked: ((OwnerAsk) -> Void)? { get set }
     var onStep: ((SessionStep) -> Void)? { get set }
-    var onFrame: (() -> Void)? { get set }
+    var onFrame: ((Double) -> Void)? { get set }
     var onError: ((FlightFault?) -> Void)? { get set }
     var onHangup: (() -> Void)? { get set }
     var onTrouble: ((String) -> Void)? { get set }
 
-    /// Returns when the call is over. `earlier` is set when it is dialled again.
+    /// A new connection. Only app-owned historical context can be carried over.
     func connect(account: GlideAccount, capture: PhoneCapture, earlier: String?) async throws
-    /// Takes over what a dropped call knew.
-    func resume(after previous: any PhoneCall)
     /// Turns on the microphone, once another app is in front.
     func arm()
     /// Another app or screen is in front since `time`.
@@ -47,11 +45,9 @@ extension SoloAudio: VoiceInput {}
     /// Steps planned before now no longer count.
     func fence()
     func say(_ text: String) -> Bool
+    func confirmGesture(_ question: String) async -> Bool
     func answer(_ id: UUID, _ yes: Bool)
     func close()
-}
-extension PhoneCall {
-    func resume(after previous: any PhoneCall) {}
 }
 extension PhoneSession: PhoneCall {
     var voice: any VoiceInput { input }

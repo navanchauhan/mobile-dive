@@ -74,6 +74,14 @@ enum SessionStep: Equatable { case failed, success, review }
         warned = true
         post(.issue(text))
     }
+    func interrupt() {
+        queued?.cancel()
+        queued = nil
+        pending = nil
+        delivered = nil
+        lastIssue = nil
+        recovered()
+    }
     func finish(_ reason: String?) {
         recovered()
         flush()
@@ -107,6 +115,7 @@ extension SessionNotices {
                 content.title = question ? "\(Brain.chosen.name) asks" : Brain.chosen.name
                 content.body = value
                 content.categoryIdentifier = NoticeDesk.reply
+                content.userInfo = ["call": desk.call.uuidString]
                 if question { desk.asked() }
             case .issue(let message):
                 key = "issue"
@@ -126,6 +135,7 @@ extension SessionNotices {
 @MainActor final class NoticeDesk: NSObject, UNUserNotificationCenterDelegate {
     static let reply = "mobile-dive-reply"
     private static let consent = "mobile-dive-consent", asking = "mobile-dive-ask"
+    var call = UUID()
     var onChoice: ((UUID, Bool) -> Void)?
     var onReply: ((String) -> Void)?
     /// A question went out, and no notification can show it.
@@ -172,13 +182,14 @@ extension SessionNotices {
                                             withCompletionHandler done: @escaping () -> Void) {
         let action = response.actionIdentifier
         let id = (response.notification.request.content.userInfo["ask"] as? String).flatMap(UUID.init)
+        let call = (response.notification.request.content.userInfo["call"] as? String).flatMap(UUID.init)
         let words = (response as? UNTextInputNotificationResponse)?.userText
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 switch action {
                 case "allow": if let id { self.onChoice?(id, true) }
                 case "deny": if let id { self.onChoice?(id, false) }
-                case "reply": if let words { self.onReply?(words) }
+                case "reply": if call == self.call, let words { self.onReply?(words) }
                 default: break
                 }
             }

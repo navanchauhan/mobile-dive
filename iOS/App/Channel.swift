@@ -74,8 +74,11 @@ enum PinchDirection:String, Codable {
 }
 enum Gesture:Codable, Equatable {
     case tap(Double,Double), drag(Double,Double,Double,Double,Double), text(String), enter, erase
-    case pinch(Double,Double,PinchDirection)
+    case pinch(Double,Double,PinchDirection), hold(Double,Double)
     case home, spotlight, switcher, open(String)
+    var requiresFreshPicture:Bool {
+        switch self {case .pinch,.hold:return true;default:return false}
+    }
     var navigation:Bool {
         switch self {case .home,.spotlight,.switcher,.open:return true;default:return false}
     }
@@ -85,7 +88,7 @@ enum Gesture:Codable, Equatable {
     var valid:Bool {
         func good(_ x:Double,_ y:Double)->Bool {x.isFinite && y.isFinite && x>=0 && x<1 && y>=0 && y<1}
         switch self {
-        case let .tap(x,y),let .pinch(x,y,_):return good(x,y)
+        case let .tap(x,y),let .hold(x,y),let .pinch(x,y,_):return good(x,y)
         case let .drag(x,y,u,v,d):return good(x,y) && good(u,v) && (0.15...0.65).contains(d) && (x != u || y != v)
         case .text(let s):return !LaunchName.reserved(s) && (1...128).contains(s.utf8.count) && !s.unicodeScalars.contains{CharacterSet.controlCharacters.contains($0)}
         case .open(let name):return LaunchName.valid(name)

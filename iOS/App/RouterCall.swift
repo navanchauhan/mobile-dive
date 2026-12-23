@@ -23,7 +23,7 @@ import Foundation
     var onAsk: ((OwnerAsk) async -> Bool)?
     var onAsked: ((OwnerAsk) -> Void)?
     var onStep: ((SessionStep) -> Void)?
-    var onFrame: (() -> Void)?
+    var onFrame: ((Double) -> Void)?
     var onError: ((FlightFault?) -> Void)?
     var onHangup: (() -> Void)?
     var onTrouble: ((String) -> Void)?
@@ -54,6 +54,8 @@ import Foundation
 
     /// Everything said and done, in words. Pictures are never kept.
     private(set) var history = [[String: Any]]()
+    weak var book: TaskBook?
+    var acceptsSpeech: (() -> Bool)?
     private var work: Task<Void, Never>?
     private var workedAt = 0.0, ignored = false, strikes = 0
     /// Speech that wasn't meant for it doesn't count.
@@ -72,7 +74,7 @@ import Foundation
         guard let key = RouterVault.read() else { throw GlideError.account("Connect OpenRouter first.") }
         self.key = key
         self.capture = capture
-        history.removeAll { $0["role"] as? String == "system" }
+        history.removeAll()
         var greeted = false, failures = 0
         // Only listening needs a lasting line. If it drops, the work goes on.
         while true {
@@ -115,6 +117,11 @@ import Foundation
 
     func close() {
         active = false
+        ahead?.done.cancel()
+        ahead = nil
+        history.removeAll()
+        spoken.removeAll()
+        book = nil
         microphone.stop()
         pump?.cancel(); pump = nil
         work?.cancel(); work = nil
@@ -128,7 +135,7 @@ import Foundation
             requests = 0
         }
     }
-    func resume(after previous: any PhoneCall) { history = (previous as? RouterCall)?.history ?? [] }
+
 
     // MARK: From FlightLive
 
@@ -154,7 +161,7 @@ import Foundation
 
     private func listen(_ heard: RouterEars.Words) {
         let words = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard words.contains(where: { $0.isLetter || $0.isNumber }) else { return }
+        guard acceptsSpeech?() != false, words.utf8.count <= 4000, words.contains(where: { $0.isLetter || $0.isNumber }) else { return }
         if echoes(words) {
             if heard.final { counters["echo", default: 0] += 1; early?.gate.shut(); early = nil }
             return
@@ -162,9 +169,7 @@ import Foundation
         if heard.final {
             defer { ahead = nil }
             counters["heard", default: 0] += 1
-            #if DEBUG
-            timings.append("words \(words)")
-            #endif
+            book?.heard(words)
             quietAt = microphone.lastLoud
             timings.append(String(format: "heard %.2fs after the voice stopped%@", now - quietAt, early?.words == words ? ", already thinking" : ""))
             if !quick.isEmpty, quick == Self.plain(words) {
@@ -244,8 +249,9 @@ import Foundation
             if ok {
                 history.append(["role": "user", "content": "The owner says: " + words + "\n(Mobile Dive already did that by itself.)"])
                 history.append(["role": "assistant", "content": "OK."])
+                trim()
                 onStep?(.success)
-            } else if !Task.isCancelled { await serve(words, gate: Gate(open: true)) }
+            } else if !Task.isCancelled, active { await serve(words, gate: Gate(open: true)) }
             if !Task.isCancelled { workedAt = now; work = nil }
         }
         return true
@@ -266,7 +272,8 @@ import Foundation
         var kept = false, finished = false
         defer {
             // A request the owner talked over is closed, so it isn't taken up again.
-            if kept, !finished { history.append(["role": "assistant", "content": "I stopped there, because the owner said something new."]) }
+            if active, kept, !finished { history.append(["role": "assistant", "content": "I stopped there, because the owner said something new."]) }
+            trim()
         }
         func keep() { if !kept { kept = true; history.append(request) } }
         var talked = false
@@ -300,21 +307,36 @@ import Foundation
             do {
                 for try await piece in try ask(history + (kept ? [] : [request]) + [picture], watch: restarts == 0) {
                     if let words = piece.text { text += words }
+                    guard text.utf8.count <= 16384 else { return }
                     for call in piece.calls {
+                        guard (0..<64).contains(call.index) else { return }
                         while steps.count <= call.index { steps.append(Step()) }
                         // A new step means the one before is complete.
-                        for index in 0..<call.index { guard await act(index) else { return } }
+                        if !FlightDevice.isPad {
+                            for index in 0..<call.index { guard await act(index) else { return } }
+                        }
                         if let id = call.id, !id.isEmpty { steps[call.index].id = id }
                         steps[call.index].name += call.name ?? ""
                         steps[call.index].arguments += call.arguments ?? ""
-                        if steps[call.index].arguments.hasSuffix("}"),
+                        guard steps[call.index].arguments.utf8.count <= 8192, steps[call.index].name.utf8.count <= 64,
+                              steps[call.index].id.utf8.count <= 512 else {return}
+                        if !FlightDevice.isPad, steps[call.index].arguments.hasSuffix("}"),
                            (try? JSONSerialization.jsonObject(with: Data(steps[call.index].arguments.utf8))) != nil {
                             guard await act(call.index) else { return }
                         }
                     }
                 }
+                // Wait for a complete iPad batch before any tap can precede a pinch.
+                if steps.count > 1 && steps.contains(where:{ ["pinch","long_press"].contains($0.name) }) {
+                    tell("Ask for one gesture at a time."); return
+                }
+                guard Set(steps.map(\.id)).count == steps.count, !steps.contains(where:{$0.id.isEmpty}) else {return}
                 for index in steps.indices { guard await act(index) else { return } }
             } catch is CancellationError { return } catch is Moved {
+                guard !steps.contains(where: { $0.done }) else {
+                    tell("Check the last step before continuing.")
+                    return
+                }
                 // The screen went on changing after the picture. Nothing was done yet.
                 restarts += 1
                 counters["restarted", default: 0] += 1
@@ -331,6 +353,9 @@ import Foundation
                 if let refusal, [401, 402, 403].contains(refusal.status) || strikes > 8 { mayRejoin = false; onError?(refusal.fault); return }
                 try? await Task.sleep(for: .milliseconds(300))
                 if steps.isEmpty { continue }
+                // A broken stream may already have dispatched an input.
+                tell("I lost the result. Check the screen before giving the next step.")
+                return
             }
             restarts = 0
             strikes = 0
@@ -356,7 +381,11 @@ import Foundation
                 if outcome.step.name == "reply" { talked = true }
                 history.append(["role": "tool", "tool_call_id": outcome.step.id, "content": (outcome.ok ? "ok. " : "failed. ") + outcome.note])
             }
-            if history.count > 160 { trim() }
+            trim()
+            if history.isEmpty {
+                tell("That step exceeded the history limit. Check the screen and tell me what remains.")
+                return
+            }
             // An answer ends the request. A word on the way, sent with other steps, doesn't.
             if over, moved == 0 { finished = true; return }
             if moved > 0 {
@@ -373,9 +402,9 @@ import Foundation
     }
     /// Old requests go first, and a result never without its step.
     private func trim() {
-        var rest = Array(history.suffix(90))
-        while let first = rest.first, first["role"] as? String != "user" { rest.removeFirst() }
-        history = rest
+        let bounded = TaskHistory.bounded(history)
+        if bounded.count < history.count { book?.cutHistory() }
+        history = bounded
     }
     private func tell(_ words: String) {
         line.said(words, question: words.hasSuffix("?"))
@@ -387,7 +416,7 @@ import Foundation
     }
 
     private func carryOut(_ step: Step, words: String, first: Bool, moved: inout Double, jumped: inout Bool, patience: inout Double, over: inout Bool) async -> Outcome {
-        let known = ["tap", "scroll", "type_text", "open_app", "press", "drag", "wait", "reply", "confirm", "hang_up", "ignore"].contains(step.name)
+        let known = ["pinch", "long_press", "tap", "scroll", "type_text", "open_app", "press", "drag", "wait", "reply", "confirm", "hang_up", "ignore"].contains(step.name)
         counters[known ? step.name : "other", default: 0] += 1
         func outcome(_ ok: Bool, _ note: String = "") -> Outcome { Outcome(step: step, ok: ok, note: note) }
         switch PhoneMove.read(step.name, step.arguments.isEmpty ? "{}" : step.arguments, size: hands.pixels ? shown?.size ?? (1000, 1000) : (1000, 1000)) {
@@ -398,15 +427,12 @@ import Foundation
             over = true
             return outcome(true, "The owner got it.")
         case .confirm(let question):
-            return outcome(true, await consent(question) ? "The owner allows it." : "The owner says no. Don't do it.")
+            return outcome(true, await confirmGesture(question) ? "The owner allows it." : "The owner says no. Don't do it.")
         case .hangUp(let quoted):
             if PhoneMove.farewell(quoted, heard: words), line.mayHangUp() { over = true; onHangup?(); return outcome(true) }
             return outcome(false, "The owner didn't ask to end the call.")
         case .look(let seconds): patience = seconds; return outcome(true)
         case .tap(let x, let y):
-            #if DEBUG
-            timings.append("tap \(step.arguments)")
-            #endif
             if let why = outdated(x, y, first: first) { counters["moved", default: 0] += 1; return outcome(false, why) }
             moved = now
             return await deliver([.tap(x, y)]) ? outcome(true) : outcome(false, "The tap didn't arrive.")
@@ -421,15 +447,29 @@ import Foundation
             }
             return outcome(true)
         case .gestures(let gestures):
+            guard shown?.view == view else { return outcome(false, "The screen changed.") }
+            if let firstGesture=gestures.first, firstGesture.requiresFreshPicture {
+                guard FlightDevice.isPad,first,gestures.count==1,let shown,shown.view==view else {return outcome(false)}
+                switch firstGesture {
+                case .pinch(let x,let y,_), .hold(let x,let y):
+                    guard let image=capture?.latestFrame,
+                          let change=ScreenPatch.change(shown.image,image,x:x,y:y),change<=34 else {
+                        return outcome(false,"The target changed. Ask the owner before trying again.")
+                    }
+                default: return outcome(false)
+                }
+                jumped = true
+            }
             var at = now
             if gestures.contains(where: \.navigation) { jumped = true }
             let ok = await deliver(gestures) { at = $0 }
-            moved = at
+            moved = gestures.first?.requiresFreshPicture == true ? now : at
             return ok ? outcome(true) : outcome(false, step.name == "open_app" ? "No app opened under that name. Try search." : "It didn't arrive.")
         }
     }
 
     private func deliver(_ gestures: [Gesture], each: (Double) -> Void = { _ in }) async -> Bool {
+        let source = view
         for gesture in gestures {
             // Nothing was sent yet, so waiting for a repair is safe.
             if !gesture.navigation {
@@ -437,7 +477,7 @@ import Foundation
                 while alive, clear?() == false, now < limit, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(60)) }
             }
             each(now)
-            guard gesture.valid, alive, !Task.isCancelled, let perform else { return false }
+            guard source == view, gesture.valid, alive, !Task.isCancelled, let perform else { return false }
             guard (try? await perform(gesture)) == true else { counters["undelivered", default: 0] += 1; return false }
         }
         return true
@@ -456,7 +496,7 @@ import Foundation
         return "The screen changed there before the tap. Look at the new screen."
     }
 
-    private func consent(_ question: String) async -> Bool {
+    func confirmGesture(_ question: String) async -> Bool {
         let request = OwnerAsk(["text": question])
         asked = (request.id, nil)
         defer { asked = nil; onAsked?(request) }
@@ -475,7 +515,7 @@ import Foundation
         let next = await Task.detached(priority: .userInitiated) { ScreenPatch.outline(image) }.value
         guard !next.isEmpty else { return }
         // The screen arrives, even while nobody asks for anything.
-        onFrame?()
+        onFrame?(at)
         // iOS draws a pulsing dot while the screen is shared, so a new frame alone says nothing.
         if ScreenPatch.differs(before, next) { changedAt = at; seen = next }
     }
@@ -500,9 +540,11 @@ import Foundation
     }
     /// `step` is when the last step was sent, if the picture is to show its result.
     private func picture(after step: Double? = nil) async -> [String: Any]? {
-        guard let capture, let image = capture.latestFrame, ScreenFrame.hasContrast(image) else { return nil }
+        guard let capture, let image = capture.latestFrame, ScreenFrame.hasContrast(image),
+              step == nil || capture.lastFrameAt > (step ?? 0) else { return nil }
         let view = view, side = setup.tuning.side ?? 1024
         guard let photo = await Task.detached(priority: .userInitiated, operation: { ScreenPatch.photo(image, tall: side) }).value else { return nil }
+        guard self.view==view, active, !Task.isCancelled else {return nil}
         shown = (image, view, (Double(photo.width), Double(photo.height)))
         counters["pictures", default: 0] += 1
         return ["role": "user", "content": [
@@ -530,7 +572,7 @@ import Foundation
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Mobile Dive", forHTTPHeaderField: "X-Title")
         request.networkServiceType = .responsiveData
-        request.httpBody = try JSONSerialization.data(withJSONObject: setup.body(messages, hands: hands, folds: capture?.pose?.folds == true))
+        request.httpBody = try JSONSerialization.data(withJSONObject: setup.body(messages, hands: hands, folds: capture?.pose?.folds == true, pad:FlightDevice.isPad, context:book?.context()))
         let looked = seen, started = now, sent = request
         return AsyncThrowingStream { feed in
             var chosen = false
@@ -540,9 +582,7 @@ import Foundation
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     guard status == 200 else {
                         #if DEBUG
-                        var reply = Data()
-                        for try await byte in bytes { reply.append(byte); if reply.count > 600 { break } }
-                        self?.timings.append("HTTP \(status) " + String(decoding: reply, as: UTF8.self))
+                        self?.timings.append("HTTP \(status)")
                         #endif
                         throw Refusal(status: status)
                     }

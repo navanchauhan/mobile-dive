@@ -59,7 +59,6 @@ struct SessionVault {
     private let http = URLSession(configuration: .ephemeral)
     private let vault = SessionVault()
     private var session = SessionVault().read()
-    private(set) var lastInstructions:PilotInstructions?
     func restoreIfNeeded() {
         if session == nil && !busy { session = vault.read() }
     }
@@ -142,11 +141,12 @@ struct SessionVault {
     private func save(_ result:[String:Any],access:String,accountID:String?,previous:GlideSession?) throws {
         let saved = GlideSession(access:access,refresh:result["refresh_token"] as? String ?? previous?.refresh,
             accountID:accountID,expires:(result["expires_in"] as? Double).map { Date().addingTimeInterval($0) })
+        if previous == nil { TaskIdentity.rotate() }
         try vault.write(saved)
         session = saved
     }
     func logout() throws {
-        lastInstructions=nil
+        TaskIdentity.rotate()
         try vault.clear()
         session = nil
     }
@@ -180,7 +180,6 @@ struct SessionVault {
         let session: [String:Any] = ["type":"skydive","computer":computer,"context":instructions.text]
         let body: [String:Any] = ["session":session,"transport":["type":"webrtc","dcid":0,"sdp":sdp]]
         request.httpBody = try JSONSerialization.data(withJSONObject:body)
-        lastInstructions=instructions
         var (data,response) = try await http.data(for:request)
         try Task.checkCancellation()
         if (response as? HTTPURLResponse)?.statusCode == 401 {

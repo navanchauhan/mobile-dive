@@ -10,6 +10,7 @@ struct LiveView: View {
     @Environment(\.scenePhase) private var scene
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var taskStart: (UUID, String)?
     @State private var sheet: Panel?
     @State private var page: AuthorizationPage?
     @State private var afterSheet: SettingsStep?
@@ -23,6 +24,7 @@ struct LiveView: View {
     @State private var micDenied = AVAudioApplication.shared.recordPermission == .denied
 
     private enum Panel: String, Identifiable {
+        case memory = "Task memory"
         case settings = "Settings"
         case help = "How it works"
         case router = "OpenRouter"
@@ -125,6 +127,11 @@ struct LiveView: View {
         .sheet(item: $sheet, onDismiss: finishSheet) { panel in
             Group {
                 switch panel {
+                case .memory:
+                    TaskPage(model: model, close: { sheet = nil }) { id, step in
+                        taskStart = (id, step)
+                        sheet = nil
+                    }
                 case .settings:
                     SettingsPage(
                         paired: setup.paired, signedIn: model.signedIn, canSignIn: setup.paired && (model.readyForLogin || model.brain.routed),
@@ -147,6 +154,8 @@ struct LiveView: View {
             }
             .preferredColorScheme(.light)
         }
+        .onChange(of: model.phase) { if !live { draft = "" } }
+        .onChange(of: model.needsInstruction) { if model.needsInstruction { draft = "" } }
         .onChange(of: setup.paired) { _, paired in
             model.pairingChanged()
             pendingCheck = paired
@@ -201,6 +210,9 @@ struct LiveView: View {
     private var header: some View {
         HStack {
             tool(.settings, "gearshape")
+            if setup.paired && model.signedIn && !guided {
+                tool(.memory, "bookmark")
+            }
             Spacer(minLength: 4)
             HStack(spacing: 5) {
                 FlightPointer().fill(FlightPalette.ink).frame(width: 20, height: 20).accessibilityHidden(true)
@@ -235,7 +247,7 @@ struct LiveView: View {
         .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Circle())
         .disabled(!idle).opacity(idle ? 1 : 0).accessibilityHidden(!idle)
         .accessibilityLabel(panel.rawValue)
-        .accessibilityIdentifier(panel == .settings ? "flight.settings" : "flight.help")
+        .accessibilityIdentifier(panel == .settings ? "flight.settings" : panel == .memory ? "flight.memory" : "flight.help")
     }
     private var orb: some View {
         let size: CGFloat = typeSize.isAccessibilitySize ? 108 : answer != nil || interrupted ? 136 : live && (said != nil || model.ask != nil) ? 116 : 187
@@ -392,7 +404,11 @@ struct LiveView: View {
     }
 
     @ViewBuilder private var action: some View {
-        if live && model.ask == nil { answering }
+        if live && model.ask == nil {
+            if model.needsInstruction { Text("Reconnected. Type the next step to continue.").font(.callout) }
+            answering
+            Button("Pause and save progress", action: model.pauseTask).accessibilityIdentifier("flight.pause")
+        }
         if !idle {
             primary(
                 live ? "Stop \(model.brain.name)" : "Cancel", icon: live ? "stop.fill" : "xmark", id: "stop", secondary: true
@@ -469,11 +485,17 @@ struct LiveView: View {
     }
 
     private func finishSheet() {
+        let start = taskStart
+        taskStart = nil
         let action = afterSheet
         afterSheet = nil
         guard scene == .active, UIApplication.shared.isProtectedDataAvailable,
             idle, !showTest, page == nil
         else { return }
+        if let start, !guided, model.signedIn, setup.paired {
+            model.resumeTask(start.0, step: start.1)
+            return
+        }
         switch action {
         case .signIn: if model.brain.routed { sheet = .router } else { model.signIn() }
         case .router: model.signIn(.mix)

@@ -13,6 +13,17 @@ enum RouterVault { static func read() -> String? { nil } }
         }
         precondition(read("tap", #"{"x":294,"y":640,"then":[{"target":"5","x":147,"y":320}]}"#) == .taps([CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.25, y: 0.25)]))
         guard case .refused = read("tap", #"{"x":294,"y":640,"then":[{"x":900,"y":320}]}"#) else { preconditionFailure() }
+        let extra = Set(["pinch","long_press"])
+        for pad in [true,false] {
+            let names = PhoneMove.tools(pixels:true,pad:pad).compactMap{$0["name"] as? String}
+            precondition(extra.intersection(names) == (pad ? extra : []))
+        }
+        precondition(read("pinch", #"{"x":294,"y":640,"direction":"in"}"#) == .gestures([.pinch(0.5,0.5,.zoomIn)]))
+        precondition(read("pinch", #"{"x":640,"y":147,"direction":"out"}"#,(1280,588)) == .gestures([.pinch(0.5,0.25,.zoomOut)]))
+        precondition(read("long_press", #"{"x":294,"y":640}"#) == .gestures([.hold(0.5,0.5)]))
+        for bad in [#"{"x":588,"y":0}"#, #"{"x":true,"y":1}"#, #"{"x":1.5,"y":4}"#, #"{"x":1,"y":4,"duration":40}"#] {
+            guard case .refused = read("long_press",bad) else {preconditionFailure(bad)}
+        }
         // To see what is further down, the finger moves up.
         guard case .gestures(let down) = read("scroll", #"{"direction":"down","amount":"page"}"#), case .drag(_, let from, _, let to, _) = down[0], from > to else { preconditionFailure() }
         // Everything a model can ask for is a gesture the phone takes.

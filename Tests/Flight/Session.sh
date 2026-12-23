@@ -11,7 +11,12 @@ trap 'rm -rf "$work"' EXIT
  sed -n '/^    private func deliver(/,/^    }$/p' iOS/App/FlightLive.swift | sed 's/private func deliver/func deliver/'
  echo '}'
 } > "$work/Session.swift"
-swiftc -swift-version 5 -parse-as-library iOS/App/{LaunchName,Channel,ControlRecovery,Brain,SessionNotices,ScreenFrame,FlightPolicy,FlightOpening,FlightFault,OwnerAsk,ScreenScope,PilotAction}.swift "$work/Session.swift" -o "$work/check"
+{
+ sed '$d' Tests/Flight/Resume.swift
+ sed -n '/^    private func tryResume(/,/^    }$/p; /^    private func approveMotion(/,/^    }$/p' iOS/App/FlightLive.swift
+ echo '}'
+} > "$work/Resume.swift"
+swiftc -swift-version 5 -parse-as-library iOS/App/{LaunchName,Channel,TaskMemory,TaskHistory,ScreenPose,ScreenPatch,ControlRecovery,Brain,SessionNotices,ScreenFrame,FlightPolicy,FlightOpening,FlightFault,OwnerAsk,ScreenScope,PilotAction}.swift Tests/Flight/Continuity.swift "$work/Resume.swift" "$work/Session.swift" -o "$work/check"
 "$work/check"
 swiftc -swift-version 5 -parse-as-library iOS/App/{Brain,SessionNotices}.swift Tests/Flight/Notices.swift -o "$work/notices"
 "$work/notices"

@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreFoundation
 import Foundation
 
 /// The steps a model may ask for, and what each one is on this phone. Anything
@@ -31,6 +32,18 @@ enum PhoneMove: Equatable {
             return min(n / whole, 0.999)
         }
         switch name {
+        case "pinch", "long_press":
+            let pinch = name == "pinch"
+            guard Set(body.keys) == (pinch ? ["x","y","direction"] : ["x","y"]),
+                  size.0.isFinite,size.1.isFinite,size.0>0,size.1>0,
+                  let a=body["x"] as? NSNumber,let b=body["y"] as? NSNumber,
+                  CFGetTypeID(a) != CFBooleanGetTypeID(),CFGetTypeID(b) != CFBooleanGetTypeID(),
+                  a.doubleValue.rounded()==a.doubleValue,b.doubleValue.rounded()==b.doubleValue,
+                  a.doubleValue<size.0,b.doubleValue<size.1,let x=part("x"),let y=part("y")
+            else {return .refused("Use one center inside the newest picture.")}
+            if !pinch {return .gestures([.hold(x,y)])}
+            guard let way=PinchDirection(rawValue:text("direction")) else {return .refused("Use in or out.")}
+            return .gestures([.pinch(x,y,way)])
         case "tap":
             guard let x = part("x"), let y = part("y") else { return .refused("x and y must be on the picture.") }
             guard let more = body["then"] as? [[String: Any]], !more.isEmpty else { return .tap(x, y) }
@@ -193,7 +206,7 @@ enum PhoneMove: Equatable {
         """
     }
 
-    static func tools(pixels: Bool, chains: Bool = false) -> [[String: Any]] {
+    static func tools(pixels: Bool, chains: Bool = false, pad: Bool = false) -> [[String: Any]] {
         func number(_ about: String) -> [String: Any] { ["type": "integer", "description": about] }
         func words(_ about: String) -> [String: Any] { ["type": "string", "description": about] }
         func choice(_ values: [String], _ about: String? = nil) -> [String: Any] {
@@ -208,7 +221,13 @@ enum PhoneMove: Equatable {
         let down = pixels ? "in pixels from the top" : "0 at the top to 1000 at the bottom"
         let across = pixels ? "in pixels from the left" : "0 at the left to 1000 at the right"
         let spot = ["target": words("the control, in a few words"), "y": number("vertical center, " + down), "x": number("horizontal center, " + across)]
-        return [
+        let center=["x":number(across),"y":number(down)]
+        let gestures = pad ? [
+            tool("pinch","Only when explicitly requested, zoom in or out here with two fingers and release. Alone. Check the result. Never double tap or retry if ignored.",
+                 center.merging(["direction":choice(["in","out"])]) { $1 },needs:["x","y","direction"]),
+            tool("long_press","Only when explicitly requested, hold here briefly then lift. Alone.",center,needs:["x","y"])
+        ] : []
+        return gestures + [
             tool("tap", "Tap one control on the newest picture.",
                  spot.merging(chains ? ["then": ["type": "array", "description": "more controls to tap right after it on this same screen, in order: the other digits of a number, for example. Always send them all at once.",
                                                  "items": ["type": "object", "properties": spot, "required": ["target", "y", "x"]] as [String: Any]] as [String: Any]] : [:]) { $1 },
