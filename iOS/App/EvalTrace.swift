@@ -14,26 +14,36 @@ enum EvalLimits {
     }
 }
 
-/// Closed, versioned board vocabularies. No entry point takes a screenshot, arbitrary
-/// text, model output, audio, a provider callback or a device command.
+/// Closed, versioned trace vocabularies. Schemas 1 and 2 cover offline synthetic
+/// exercises; schema 3 covers explicitly consented live Skydive sessions.
 struct EvalTrace: Codable, Equatable {
     struct Frame: Codable, Equatable {
         let revision: Int
         let pixels: Data
         let sha256: String
-        init(revision: Int, pixels: Data) {
+        let width: Int?
+        let height: Int?
+        let area: [Double]?
+        init(revision: Int, pixels: Data, width: Int? = nil, height: Int? = nil, area: [Double]? = nil) {
             self.revision = revision
             self.pixels = pixels
-            sha256 = EvalLimits.hash(pixels)
+            self.sha256 = EvalLimits.hash(pixels)
+            self.width = width
+            self.height = height
+            self.area = area
         }
         init(_ revision: Int, marker: Int) {
             self.revision = revision
-            pixels = Data((0..<6).map { $0 == marker ? 255 : 0 })
-            sha256 = EvalLimits.hash(pixels)
+            self.pixels = Data((0..<6).map { $0 == marker ? 255 : 0 })
+            self.sha256 = EvalLimits.hash(pixels)
+            self.width = nil
+            self.height = nil
+            self.area = nil
         }
     }
     enum Kind: String, Codable {
         case consent, context, frame, proposed, dispatched, receipt, observed, outcome, end, input, advice
+        case view, user_text, model_reply, confirm_ask, confirm_reply, safety, audio_chunk, error
     }
     struct Event: Codable, Equatable {
         let seq: Int
@@ -43,6 +53,18 @@ struct EvalTrace: Codable, Equatable {
         let basis: Int?
         let action: String?
         let result: String?
+        let payload: String?
+        init(seq: Int, uptime_ns: UInt64, kind: Kind, revision: Int,
+             basis: Int? = nil, action: String? = nil, result: String? = nil, payload: String? = nil) {
+            self.seq = seq
+            self.uptime_ns = uptime_ns
+            self.kind = kind
+            self.revision = revision
+            self.basis = basis
+            self.action = action
+            self.result = result
+            self.payload = payload
+        }
     }
 
     let schema: Int
@@ -58,14 +80,36 @@ struct EvalTrace: Codable, Equatable {
     let objective: String
     let blobs: [Frame]
     let events: [Event]
+    let audio_pcm16_16k: Data?
 
-    /// Semantic allowlist, including the two raster blobs and every causal edge.
+    init(schema: Int, run: UUID, epoch: Int, source: String, purpose: String, training_allowed: Bool,
+         clock: String, width: Int, height: Int, geometry: String, objective: String,
+         blobs: [Frame], events: [Event], audio_pcm16_16k: Data? = nil) {
+        self.schema = schema
+        self.run = run
+        self.epoch = epoch
+        self.source = source
+        self.purpose = purpose
+        self.training_allowed = training_allowed
+        self.clock = clock
+        self.width = width
+        self.height = height
+        self.geometry = geometry
+        self.objective = objective
+        self.blobs = blobs
+        self.events = events
+        self.audio_pcm16_16k = audio_pcm16_16k
+    }
+
+    /// Semantic allowlist, including the raster blobs and every causal edge.
     /// Replay validates stored data without invoking the fixture.
     func validate() throws {
         if schema == 2 { return try validateLive() }
+        if schema == 3 { return try validateSkydive() }
         guard schema == 1, epoch == 1, source == "builtin_grid_v1", purpose == "eval", !training_allowed,
               clock == "uptime_ns", width == 3, height == 2, geometry == "row_major_top_left_gray8",
-              objective == "move_right_once", blobs == [Frame(1,marker:0),Frame(2,marker:1)],
+              objective == "move_right_once", audio_pcm16_16k == nil,
+              blobs == [Frame(1,marker:0),Frame(2,marker:1)],
               events.map(\.kind) == [.consent,.context,.frame,.proposed,.dispatched,.receipt,.observed,.outcome,.end] else { throw EvalFailure.invalid }
         let values: [String?] = ["approved",nil,nil,nil,nil,"accepted",nil,"moved",nil]
         for (i, e) in events.enumerated() {
@@ -73,7 +117,7 @@ struct EvalTrace: Codable, Equatable {
                   e.revision == (i < 6 ? 1 : 2),
                   e.basis == ((3...5).contains(i) ? 2 : i == 7 ? 6 : nil),
                   e.action == ((3...5).contains(i) ? "right" : nil),
-                  e.result == values[i] else { throw EvalFailure.invalid }
+                  e.result == values[i], e.payload == nil else { throw EvalFailure.invalid }
         }
     }
 

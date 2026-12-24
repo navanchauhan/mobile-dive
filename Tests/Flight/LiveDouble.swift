@@ -60,7 +60,7 @@ enum RouterProbe {
     let controls = CallControlSync(save: { _ in true }, reload: {}, requestIdleRead: { false }, idleWasRead: { true }, retry: {})
     @Published var phase: SoloPhase = .idle
     @Published var brain = Brain.skydive
-    func use(_ next: Brain) { brain = next }
+    func use(_ next: Brain) { brain = next; if next.routed { disarmRecording() } }
     func connect(key: String) async -> String? { "OpenRouter didn’t accept that key." }
     @Published var signedIn = ProcessInfo.processInfo.arguments.contains("--test-signed-in")
     @Published var signingIn = false
@@ -82,6 +82,22 @@ enum RouterProbe {
     var checking=false
     @Published var readyForLogin=false
     @Published var supportStep:SupportStep = .idle
+    @Published var recordingArmed = false
+    @Published var recordingAudio = true
+    @Published var recordingActive = false
+    @Published var lastRecordingNotice = ""
+    func armRecording(consented: Bool, includeAudio: Bool) {
+        guard phase == .idle, !brain.routed else { return }
+        recordingArmed = consented
+        recordingAudio = includeAudio
+        lastRecordingNotice = ""
+    }
+    func disarmRecording() { recordingArmed = false }
+    func stopRecordingNow(discard: Bool) {
+        recordingActive = false
+        recordingArmed = false
+        lastRecordingNotice = discard ? "Recording discarded." : "Skydive session saved in Evaluation."
+    }
     // Frozen presentation states for the disposable simulator. The production
     // target does not include this file or any launch-argument handlers.
     init() {
@@ -190,7 +206,7 @@ enum RouterProbe {
         precondition(signedIn && !signingIn && phase == .idle)
         phase = .sharing
     }
-    func stop() { status="";phase = .idle;checking=false;supportStep = .idle }
+    func stop() { status="";phase = .idle;checking=false;supportStep = .idle;recordingActive = false;recordingArmed = false }
     func signIn(_ next: Brain? = nil) {
         precondition(!signedIn && !signingIn && phase == .idle)
         if let next { use(next) }

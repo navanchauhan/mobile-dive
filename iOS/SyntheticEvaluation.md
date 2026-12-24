@@ -1,6 +1,25 @@
-# Evaluation on this device
+# Evaluation and session recording on this device
 
-Open Settings → Evaluation and enable it for this visit. Each recording needs a separate confirmation. The recorder has no connection to shared screens, calls, device input, third-party apps, task memory, microphone, keyboard text, service requests or model outputs. Use runs for evaluation only. Training and distillation are excluded.
+Open Settings → Evaluation and enable it for this visit. Live Skydive session recording is off by default and requires explicit per-call arming. The standalone live board and scripted grid remain available separately for offline evaluation.
+
+## Live Skydive sessions, schema 3
+
+Choose **Record next Skydive session** in Settings → Evaluation and confirm. Recording is armed for one foreground Skydive call only and disarms automatically when the call ends. Toggle **Include microphone audio** to capture spoken instructions (downsampled to 16 kHz mono PCM16) alongside screen frames and actions. Do not open passwords, banking, or private messages while recording.
+
+During a recorded Skydive call, Mobile Dive captures:
+- RGB JPEG screen frames (scaled to at most 1024 px on the long edge, quality 0.72) with dimensions, fitted area, monotonic timestamps, and SHA-256 digests. Every incoming command batch flushes the exact latest frame sent to Skydive (`pre_action`) before recording commands, preventing passive-throttle grounding mismatches.
+- Every Skydive command (`computer.click`, `computer.move`, `computer.scroll`, `computer.drag`, `computer.hold`, `computer.release`, `computer.text`, `computer.press`, `computer.hotkey`, `computer.confirm`, `computer.hangup`) with `batch_id`/`batch_index` turn grouping, raw pixel arguments, normalized `[0, 1]` dispatched gestures, and execution receipts.
+- System prompt (`PilotInstructions`) and task-continuation context, Skydive replies/questions (`computer.ink`), typed owner replies, confirmation decisions, safety blocks, and screen view changes.
+- Optional 16 kHz mono PCM16 microphone audio with timeline anchors (gap detection + `SpokenReply` TTS-echo flags, capped at 12 MiB audio / 28 MiB raw total so background encoding stays well within iOS memory budgets and the 64 MiB session cap).
+
+When the call ends (or if you tap **Save now** / **Discard** from Mobile Dive during the call), recording stops synchronously, disarms, encrypts the trace locally with CryptoKit HPKE, and saves it to the same on-device store (`On this device`). Review saved frames and actions in Settings → Evaluation, export an encrypted `.dive` copy to a verified Mac, upload to the configured receiver, or delete the local copy.
+
+To prepare Gemma fine-tuning data on your Mac:
+```sh
+bash Tools/build-replay.sh
+build/MacReplay/dive-replay unpack /path/to/session.dive /path/to/output-dir
+```
+After matching the 8-group file fingerprint, `unpack` writes `frames/frame_0001.jpg`…, `audio.wav` + per-step `audio/step_XXXX.wav` slices (when recorded), `trace.json` (including `system_instructions`), and `trajectory.jsonl` (one step per observed frame pairing image paths, normalized `[0, 1]` coordinates, `audio_clip`/`audio_start_ms`/`audio_end_ms`/`audio_has_tts_echo`, user text, model replies, confirmations, `turns` grouped by `batch_id`, raw commands, normalized gestures, and receipts).
 
 ## Live board, schema 2
 
@@ -24,7 +43,7 @@ The app seals validated JSON with authenticated HPKE from Apple CryptoKit (X2551
 
 Local ciphertext is protected while locked and excluded from backup. Limits are 128 runs, 64 MiB of ciphertext in total and 64 MiB per session. A full store refuses new runs. No expiry or automatic eviction applies. Delete local copy removes only this device’s run. The server owner must separately delete remote records and manage database backups.
 
-Uploading either exercise to the receiver requires a saved token, verified review and explicit upload confirmation. Only the fixed HTTPS receiver at dive-eval.darkfactoryinc.com is permitted. It receives schema, synthetic source ID, evaluation purpose, training_allowed=false, ciphertext and hashes. The bearer is shared without a per-session capability. No other sources are eligible. A durable attempt marker blocks duplicate creation even after a crash. Only identical PUTs of at most 4 MiB at the assigned session and chunk index can retry. A matching full SHA-256 seal receipt is required. Uncertain results stay blocked. Stop cannot recall an upload the server has already received.
+Builds made with `DIVE_AUDIENCE=DIVE_PUBLIC` for outside testers contain no receiver, token field or upload button. Export to Mac is the only way out. In other builds, uploading to the receiver requires a saved token, verified review and explicit upload confirmation. Only the fixed HTTPS receiver at dive-eval.darkfactoryinc.com is permitted. It receives the schema, source ID, purpose, training_allowed (true only for schema 3), ciphertext and hashes. The bearer is shared without a per-session capability. No other sources are eligible. A durable attempt marker blocks duplicate creation even after a crash. Only identical PUTs of at most 4 MiB at the assigned session and chunk index can retry. A matching full SHA-256 seal receipt is required. Uncertain results stay blocked. Stop cannot recall an upload the server has already received.
 
 Run the offline checks with bash Tests/Flight/Eval.sh. The simulator uses an in-memory vault, the production encryption and replay code, and a transport that denies network access. Offline transfer checks use a mock receiver.
 
@@ -43,7 +62,7 @@ Use a trusted Mac, a private interactive Terminal window and an offline location
 
 The v1 file contains a fixed ASCII header `MobileDive/EvalExport/1` followed by LF, a fresh 32-byte HPKE encapsulation and one authenticated ciphertext. CryptoKit HPKE base mode uses X25519, HKDF-SHA256 and ChaChaPoly. The versioned header supplies the HPKE context. The header and encapsulation are authenticated as associated data. The recipient key, trace identifiers, provenance, evaluation-only flag, frames and event details are absent from the clear header. The file size and existence are visible.
 
-The app verifies the saved ciphertext digest, opens the original with its device keys, revalidates the closed event graph and re-encodes only known fields. The Mac checks the 4 MiB limit, authenticated encryption, schema, evaluation-only provenance, raster hashes, action causality and canonical JSON. Both schema 1 and 2 fit. The tool never opens the device vault or a receiver payload. No training, model output, private screen, audio, or arbitrary file input is supported as a trace source.
+The app verifies the saved ciphertext digest, opens the original with its device keys, revalidates the closed event graph and re-encodes only known fields. The Mac checks the 64 MiB limit, authenticated encryption, schema, provenance, frame hashes and event order, and canonical JSON. The tool never opens the device vault or a receiver payload. Schema 3 exports contain private screens, typed text, model output and optional audio. Handle unpacked folders accordingly. They are not encrypted.
 
 Anyone with the public code can encrypt a new file. The direct file fingerprint comparison authenticates the selected copy to the owner. It does not establish hardware attestation or identity for a third party. A compromised endpoint or dishonest operator is outside this trust boundary. Losing either trusted display during verification means starting over. The app never exports a private key. Keychain storage does not imply hardware-backed keys.
 

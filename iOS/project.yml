@@ -14,7 +14,7 @@ settings:
     ENABLE_DEBUG_DYLIB: NO
     SUPPORTS_MACCATALYST: NO
     MARKETING_VERSION: '1.0'
-    CURRENT_PROJECT_VERSION: 42
+    CURRENT_PROJECT_VERSION: 43
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
 targets:
@@ -25,7 +25,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.navan.mobiledive
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DIVE_FLIGHT"
+        # DIVE_AUDIENCE=DIVE_PUBLIC on the command line leaves out the evaluation receiver.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DIVE_FLIGHT $(DIVE_AUDIENCE)"
         SWIFT_OBJC_BRIDGING_HEADER: App/Bridge.h
         LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

@@ -118,6 +118,7 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
     // If the model already has a frame of the new view, commands count from then.
     func changeView(_ rev:UInt64,after time:Double) {
         guard scene.update(rev,after:time) else {return}
+        onRecord?("view",nil,nil,"{\"after\":\(time),\"view_rev\":\(rev)}")
         switchedAt=now
         guard let first=sent.first(where:{$0.captured>time}) else {fence();return}
         cursor=cursor.idle
@@ -158,6 +159,13 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
     var onStep:((SessionStep)->Void)?
     private var scrolling=false
     var onFrame:((Double)->Void)?
+    var onRecord:((String,String?,String?,String?)->Void)?
+    var onRecordFrame:((CGImage,CGRect,Double,String,Bool)->Void)?
+    var onFlushFrame:(()->Void)?
+    var onRecordReady:((Int,Int,Bool,String,String?)->Void)?
+    private var wantRecordNextFrame=false
+    private var lastSentFrame:(image:CGImage,area:CGRect,captured:Double)?
+    private var recordBatchSeq=0
     var perform:((Gesture) async throws -> Bool)?
     var valid:(()->Bool)?
     var alive:Bool { active && channel?.readyState == .open && valid?() == true }
@@ -298,6 +306,14 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
         origin=now
         active=true
         try await onConnected?()
+        let promptText=PilotInstructions(width:w,height:h,pad:FlightDevice.isPad,
+                                         folds:capture.pose?.folds == true,earlier:earlier,
+                                         aloud:SpeechChoice.aloud,fromControl:capture.onApproval != nil).text
+        onRecordReady?(w,h,capture.pose?.folds == true,promptText,earlier)
+        onFlushFrame={ [weak self] in
+            guard let self, let latest=self.lastSentFrame else { return }
+            self.onRecordFrame?(latest.image,latest.area,latest.captured,"pre_action",true)
+        }
         // A change on screen wakes the sender at once. The encoder may drop or
         // blur a new screen, so repeat it soon. After that a still screen goes
         // out about once a second, so the model knows it is current.
@@ -343,6 +359,12 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
                     self.scene.presented(version,captured:captured,now:self.now)
                     if self.now-self.switchedAt>=0.3 {self.scene.still(now:self.now)}
                     self.onFrame?(captured)
+                    self.lastSentFrame=(image,area,captured)
+                    if let onRecordFrame = self.onRecordFrame, captured > prior || self.wantRecordNextFrame {
+                        let forced = self.wantRecordNextFrame || self.sent.count == 1
+                        self.wantRecordNextFrame = false
+                        onRecordFrame(image, area, captured, captured > prior ? "sent" : "after_action", forced)
+                    }
                     stamp=when
                     echo=captured>prior ? 0 : echo+1
                 }
@@ -391,7 +413,12 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
               let data=try? JSONSerialization.data(withJSONObject:["type":"input.text.append","event_id":UUID().uuidString,
                 "submission_id":UUID().uuidString,"source":"typed","text":words]) else {return false}
         line.moved()
-        return channel?.sendData(RTCDataBuffer(data:data,isBinary:false)) == true
+        let ok = channel?.sendData(RTCDataBuffer(data:data,isBinary:false)) == true
+        if ok {
+            onFlushFrame?()
+            onRecord?("user_text",nil,nil,words)
+        }
+        return ok
     }
     /// Only for the question that is open now.
     func answer(_ id:UUID,_ yes:Bool) {
@@ -456,7 +483,9 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
         case "computer.safety.started":checking=true;return
         case "computer.safety.finished":
             // A refusal cancels the step, not the owner's session.
-            if message["outcome"] as? String == "blocked" { counters["blocked",default:0]+=1;fence();onStep?(.review) }
+            let outcome = message["outcome"] as? String ?? "ok"
+            onRecord?("safety",nil,outcome,nil)
+            if outcome == "blocked" { counters["blocked",default:0]+=1;fence();onStep?(.review) }
             checking=false;return
         case "session.created":accepted=true;return
         case "session.closed","closed":
@@ -479,6 +508,11 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
         }
         let actions=(message["updates"] as? [[String:Any]] ?? []).filter { $0["op"] as? String == "ready" }
         guard actions.count<=128 else {throw GlideError("Too many actions. Please start again.")}
+        if !actions.isEmpty {
+            onFlushFrame?()
+            recordBatchSeq += 1
+        }
+        let batchID = recordBatchSeq
         func report(_ receipt:[String:Any]) throws {
             if outbox.isEmpty {heldSince=now}
             outbox.append(receipt)
@@ -508,10 +542,20 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
             counters[kind,default:0]+=1
             switch body["type"] as? String {
             case "computer.hangup":
-                if line.mayHangUp() {onHangup?();return}
+                if let onRecord {
+                    let raw=(try? JSONSerialization.data(withJSONObject:["batch_id":batchID,"batch_index":index,"batch_size":actions.count,"command":body,"command_id":id],options:[.sortedKeys,.withoutEscapingSlashes]))
+                        .flatMap {String(data:$0,encoding:.utf8)}
+                    onRecord("proposed","computer.hangup",id,raw)
+                }
+                if line.mayHangUp() {
+                    onRecord?("receipt","computer.hangup","succeeded","{\"command_id\":\"\(id)\"}")
+                    onHangup?();return
+                }
                 cause="waiting"
             case "computer.confirm":
+                onRecord?("confirm_ask","computer.confirm",id,OwnerAsk(body).text)
                 ok=await consent(body)
+                onRecord?("confirm_reply","computer.confirm",ok ? "allow" : "deny",id)
                 busyAt=now
                 try Task.checkCancellation()
                 guard active else {return}
@@ -519,7 +563,9 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
             case "computer.confirm.cancel","computer.stop":ok=true
             case "computer.ink":
                 if let text=PilotReply.text(body), active {
-                    line.said(text,question:PilotReply.kind(body,text:text) == .question)
+                    let replyKind=PilotReply.kind(body,text:text) == .question
+                    onRecord?("model_reply","computer.ink#\(batchID)",replyKind ? "question" : "answer",text)
+                    line.said(text,question:replyKind)
                     busyAt=now
                     if text != fragments.last {fragments.append(text)}
                     onAnswer?(String(fragments.joined(separator:"\n").prefix(2048)))
@@ -527,6 +573,11 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
                 }
             case "computer.annotations.clear":ok=true
             default:
+                if let onRecord {
+                    let raw=(try? JSONSerialization.data(withJSONObject:["batch_id":batchID,"batch_index":index,"batch_size":actions.count,"command":body,"command_id":id],options:[.sortedKeys,.withoutEscapingSlashes]))
+                        .flatMap {String(data:$0,encoding:.utf8)}
+                    onRecord("proposed",body["type"] as? String,id,raw)
+                }
                 var next=cursor
                 if mixedMotion {cause="mixed-motion"}
                 else if checking {cause="checking"}
@@ -561,6 +612,10 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
                                     actionDeadline = input.requiresFreshPicture ? .infinity : min(packet.arrival + 5, sentAt + 2)
                                     defer { actionDeadline = .infinity }
                                     guard now < actionDeadline else { ok=false;break }
+                                    if let onRecord {
+                                        let g=input.traceSummary
+                                        onRecord("dispatched",g.label,id,g.json)
+                                    }
                                     ok=try await perform(input)
                                     if !ok {break}
                                 }
@@ -576,6 +631,7 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
                                     strikes=0
                                     busyAt=now
                                     line.moved()
+                                    wantRecordNextFrame=true
                                     if moving {try await settle()} else {confirm()}
                                     onStep?(.success)
                                 }
@@ -604,6 +660,12 @@ private final class LiveEvents: NSObject, RTCDataChannelDelegate {
                 }
             }
             let receipt=PilotReceipt.result(id:id,success:ok,elapsed:now-origin)
+            if let onRecord, let cmdType = body["type"] as? String,
+               cmdType != "computer.ink", cmdType != "computer.annotations.clear" {
+                let rPayload=(try? JSONSerialization.data(withJSONObject:["command_id":id,"elapsed_s":now-origin],options:[.sortedKeys]))
+                    .flatMap {String(data:$0,encoding:.utf8)}
+                onRecord("receipt",cmdType,ok ? "succeeded" : "failed:"+cause,rPayload)
+            }
             receipts[id]=receipt
             filed.append(id)
             // Only a command that was just sent can come again.

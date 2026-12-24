@@ -125,3 +125,11 @@ struct EvalStore {
         }
     }
 }
+
+extension SkydiveRecorder {
+    func finish(reason: String, saveTo store: EvalStore, vault: EvalVault) async -> EvalTrace? {
+        await finish(reason: reason) { trace in
+            try store.store(trace, keys: vault.keys(create: true))
+        }
+    }
+}

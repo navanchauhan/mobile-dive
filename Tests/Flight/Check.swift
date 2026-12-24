@@ -194,6 +194,51 @@ import XCTest
         XCTAssertFalse(app.buttons["eval.start"].exists)
     }
 
+    func testSkydiveRecordingConsent() {
+        let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready")
+        defer { app.terminate() }
+        XCTAssertFalse(app.staticTexts["flight.recording.armed"].exists)
+        button(app, "flight.settings").tap()
+        revealSettingsRow(app, "flight.eval")
+        button(app, "flight.eval").tap()
+        let toggle = app.switches["eval.enable"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 6))
+        toggle.tap()
+        button(app, "eval.skydive.arm").tap()
+        button(app, "Cancel").tap()
+        XCTAssertFalse(app.staticTexts["eval.skydive.armed"].exists)
+        button(app, "eval.skydive.arm").tap()
+        button(app, "Arm recording").tap()
+        XCTAssertTrue(app.staticTexts["eval.skydive.armed"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.switches["eval.skydive.audio"].firstMatch.exists)
+        button(app, "eval.done").tap()
+        button(app, "flight.done").tap()
+        XCTAssertTrue(app.staticTexts["flight.recording.armed"].firstMatch.waitForExistence(timeout: 6))
+        button(app, "flight.recording.disarm").tap()
+        XCTAssertTrue(app.staticTexts["flight.recording.armed"].firstMatch.waitForNonExistence(timeout: 4))
+    }
+
+    /// Only for FLIGHT_AUDIENCE=DIVE_PUBLIC. Recording and export stay, the receiver goes.
+    func testPublicBuildHasNoReceiver() throws {
+        let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready")
+        defer { app.terminate() }
+        button(app, "flight.settings").tap()
+        revealSettingsRow(app, "flight.eval")
+        button(app, "flight.eval").tap()
+        let toggle = app.switches["eval.enable"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 6))
+        toggle.tap()
+        XCTAssertTrue(button(app, "eval.skydive.arm").exists)
+        if app.secureTextFields["eval.token"].exists { throw XCTSkip("Internal build") }
+        button(app, "eval.start").tap()
+        button(app, "Start recording").tap()
+        button(app, "eval.finish").tap()
+        button(app, "eval.review").tap()
+        XCTAssertTrue(button(app, "eval.export").exists)
+        XCTAssertFalse(app.buttons["eval.upload"].exists)
+        XCTAssertFalse(app.secureTextFields["eval.token"].exists)
+    }
+
     func testActionSpeed() {
         let app = open("--test-paired", "--test-signed-in", "--test-preview", "ready")
         defer { XCUIDevice.shared.orientation = .portrait; app.terminate() }

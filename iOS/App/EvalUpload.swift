@@ -1,5 +1,6 @@
 import Foundation
 
+#if !DIVE_PUBLIC
 /// No redirects, cookies, saved credentials, caches or background tasks.
 private final class EvalHTTPS: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
@@ -28,6 +29,7 @@ private final class EvalHTTPS: NSObject, URLSessionTaskDelegate {
         return .init(status:response.statusCode,data:body)
     }
 }
+#endif
 
 struct EvalUpload {
     struct Response {
@@ -40,9 +42,17 @@ struct EvalUpload {
             return item
         }
     }
-    private static let root = "https://dive-eval.darkfactoryinc.com/v1/eval/sessions"
+    #if DIVE_PUBLIC
+    // Builds for outside testers contain no receiver. Nothing can be uploaded.
+    static let available = false
+    private static let root = ""
+    #else
+    static let available = true
+    static let host = "dive-eval.darkfactoryinc.com"
+    private static let root = "https://" + host + "/v1/eval/sessions"
+    #endif
     static func allowed(_ url: URL) -> Bool {
-        guard url.query == nil, url.fragment == nil else { return false }
+        guard available, url.query == nil, url.fragment == nil else { return false }
         let exact = url.absoluteString
         if exact == root { return true }
         guard exact.hasPrefix(root + "/") else { return false }
@@ -54,13 +64,18 @@ struct EvalUpload {
     static func validToken(_ value: String) -> Bool {
         (1...2048).contains(value.utf8.count) && value.utf8.allSatisfy { (33...126).contains($0) }
     }
+    #if DIVE_PUBLIC
+    static let receiver = EvalUpload { _ in throw EvalFailure.denied }
+    #else
     static let receiver = EvalUpload { try await EvalHTTPS().send($0) }
+    #endif
     let send: (URLRequest) async throws -> Response
 
     /// The caller records an attempt before the first network call. Creation
     /// and seal never retry. Only a byte-identical PUT can be retried.
-    func transfer(_ bytes: Data, token: String, schema: Int = 1) async throws -> String {
-        guard schema == 1 || schema == 2, Self.validToken(token), (1...EvalLimits.session).contains(bytes.count) else { throw EvalFailure.denied }
+    func transfer(_ bytes: Data, token: String, schema: Int = 1, source: String? = nil,
+                  purpose: String? = nil, trainingAllowed: Bool? = nil) async throws -> String {
+        guard Self.available, (1...3).contains(schema), Self.validToken(token), (1...EvalLimits.session).contains(bytes.count) else { throw EvalFailure.denied }
         func request(_ suffix: String, _ data: Data, put: Bool = false) throws -> URLRequest {
             guard let url = URL(string:Self.root+suffix), Self.allowed(url) else { throw EvalFailure.invalid }
             var r = URLRequest(url:url)
@@ -71,9 +86,12 @@ struct EvalUpload {
             if put { r.setValue(EvalLimits.hash(data),forHTTPHeaderField:"X-Chunk-SHA256") }
             return r
         }
+        let resolvedSource = source ?? (schema == 1 ? "builtin_grid_v1" : schema == 2 ? EvalIndependence.board : EvalSkydive.source)
+        let resolvedPurpose = purpose ?? (schema == 3 ? EvalSkydive.purpose : "eval")
+        let resolvedTraining = trainingAllowed ?? (schema == 3)
         let meta = try JSONSerialization.data(withJSONObject:["meta":[
-            "schema":schema, "purpose":"eval", "training_allowed":false,
-            "source":schema == 1 ? "builtin_grid_v1" : EvalIndependence.board
+            "schema":schema, "purpose":resolvedPurpose, "training_allowed":resolvedTraining,
+            "source":resolvedSource
         ]])
         try Task.checkCancellation()
         let created = try await send(request("",meta))

@@ -10,7 +10,7 @@ import AVFAudio
     private let desk = NoticeDesk()
     private lazy var notices = SessionNotices.local(desk) { [weak self] words in self?.speak(words) }
     private lazy var voice = SpokenReply(microphone)
-    private func speak(_ words:String){if phase == .live {voice.say(words)}}
+    private func speak(_ words:String){if phase == .live {voice.say(words);skydiveRecorder.setTTSSpeaking(voice.talking)}}
     @Published private(set) var signedIn=false
     @Published private(set) var signingIn=false
     @Published private(set) var phase=SoloPhase.idle {
@@ -34,6 +34,51 @@ import AVFAudio
     @Published private(set) var readyForLogin=false
     @Published private(set) var needsPairing=false
     @Published private(set) var installedHere=false
+    /// Opt-in, off-by-default live Skydive session recording for fine-tuning.
+    let skydiveRecorder = SkydiveRecorder()
+    @Published private(set) var recordingArmed = false
+    @Published private(set) var recordingAudio = true
+    @Published private(set) var recordingActive = false
+    @Published private(set) var lastRecordingNotice = ""
+    private var recordingCall = false
+    private let evalStore = EvalStore(root: URL.applicationSupportDirectory.appendingPathComponent("GridEvalV1"))
+
+    func armRecording(consented: Bool, includeAudio: Bool) {
+        guard phase == .idle, !brain.routed else { return }
+        skydiveRecorder.arm(consented: consented, includeAudio: includeAudio)
+        recordingArmed = skydiveRecorder.armed
+        recordingAudio = skydiveRecorder.includeAudio
+        lastRecordingNotice = ""
+    }
+    func disarmRecording() {
+        skydiveRecorder.stopAudio()
+        skydiveRecorder.disarm()
+        recordingArmed = false
+    }
+    func stopRecordingNow(discard: Bool) {
+        guard recordingActive else { return }
+        recordingActive = false
+        recordingArmed = false
+        recordingCall = false
+        if let rtc = session as? PhoneSession {
+            rtc.onRecord = nil
+            rtc.onRecordFrame = nil
+            rtc.onFlushFrame = nil
+            rtc.onRecordReady = nil
+        }
+        skydiveRecorder.setTTSSpeaking(false)
+        skydiveRecorder.stopAudio()
+        if discard {
+            skydiveRecorder.discard()
+            lastRecordingNotice = "Recording discarded."
+        } else {
+            let store = evalStore
+            Task { @MainActor in
+                let saved = await skydiveRecorder.finish(reason: "stopped_early", saveTo: store, vault: .device)
+                lastRecordingNotice = saved != nil ? "Skydive session saved in Evaluation." : "Recording could not be saved."
+            }
+        }
+    }
     private var preparing=false
     /// What happens by itself once the last try has closed.
     private enum Follow {case retry, prepare, start}
@@ -93,6 +138,7 @@ import AVFAudio
     private var connected:Bool {brain.routed ? RouterVault.saved : account.signedIn}
     func use(_ next:Brain){
         guard phase == .idle,!signingIn,next != brain else {return}
+        disarmRecording()
         try? clearTask()
         Brain.chosen=next;brain=next;signedIn=connected;lastAnswer=nil;dismissError()
     }
@@ -695,7 +741,13 @@ import AVFAudio
         }
         let service=dial(), sound=microphone
         sound.use(service.voice)
-        let screen=PhoneCapture(pose:driver?.pose){data in sound.push(data)}
+        let shouldRecord = recordingArmed && !brain.routed
+        recordingCall = shouldRecord
+        let recorder = shouldRecord ? skydiveRecorder : nil
+        let screen=PhoneCapture(pose:driver?.pose){data in
+            sound.push(data)
+            recorder?.appendAudio(data)
+        }
         session=service;capture=screen;phase = .sharing;status=""
         if fromControl {
             screen.onPicker={ [weak self,weak service] in
@@ -785,6 +837,26 @@ import AVFAudio
             mix.acceptsSpeech={ [weak self,weak service] in
                 guard let self,let service,self.session===service else {return false}
                 return !self.resumeGate.waiting
+            }
+        }
+        if let rtc = service as? PhoneSession, recordingCall {
+            rtc.onRecordReady = { [weak self] width, height, folds, instructions, earlier in
+                guard let self, self.ticket == id, self.recordingCall else { return }
+                if !self.skydiveRecorder.active {
+                    if self.skydiveRecorder.begin(width: width, height: height, pad: FlightDevice.isPad,
+                                                  folds: folds, deviceName: FlightDevice.name,
+                                                  instructions: instructions, earlier: earlier) {
+                        self.recordingActive = true
+                    }
+                }
+            }
+            rtc.onRecordFrame = { [weak self] image, area, captured, reason, force in
+                guard let self, self.ticket == id, self.recordingActive else { return }
+                self.skydiveRecorder.recordFrame(image, area: area, capturedAt: captured, reason: reason, force: force)
+            }
+            rtc.onRecord = { [weak self] kind, action, result, payload in
+                guard let self, self.ticket == id, self.recordingActive else { return }
+                self.skydiveRecorder.record(kind: kind, action: action, result: result, payload: payload)
             }
         }
         service.valid={ [weak self,weak service] in
@@ -1117,6 +1189,7 @@ import AVFAudio
     }
     private func tick(_ id:UUID){
         if !app.isProtectedDataAvailable {stop();return}
+        if recordingActive { skydiveRecorder.setTTSSpeaking(voice.talking) }
         if let capture {level=capture.level}
         if resumeGate.waiting,let session {tryResume(id,service:session)}
         if phase != .live {
@@ -1282,9 +1355,26 @@ import AVFAudio
         call?.cancel();monitor?.cancel();watchdog?.cancel()
         call=nil;monitor=nil;watchdog=nil
         audit(code)
+        let finalizeRecording = recordingActive || recordingCall
+        recordingActive = false
+        recordingArmed = false
+        recordingCall = false
+        if let rtc = session as? PhoneSession {
+            rtc.onRecord = nil
+            rtc.onRecordFrame = nil
+            rtc.onFlushFrame = nil
+            rtc.onRecordReady = nil
+        }
+        skydiveRecorder.setTTSSpeaking(false)
+        skydiveRecorder.stopAudio()
+        skydiveRecorder.disarm()
         session?.close();session=nil
         screen?.onReady=nil;screen?.onEnd=nil
         let cleanup = Task { @MainActor in
+            if finalizeRecording && skydiveRecorder.active {
+                let saved = await skydiveRecorder.finish(reason: code, saveTo: evalStore, vault: .device)
+                lastRecordingNotice = saved != nil ? "Skydive session saved in Evaluation." : "Recording could not be saved."
+            }
             defer {
                 closing = nil
                 // Keep background time until the final refresh, without

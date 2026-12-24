@@ -182,6 +182,7 @@ extension EvalTrace {
         guard schema == 2, epoch == 1, purpose == "eval", !training_allowed,
               clock == "uptime_ns", geometry == "row_major_top_left_gray8",
               width == EvalBoard.width, height == EvalBoard.height, objective == "reach_owner_target",
+              audio_pcm16_16k == nil,
               (2...EvalLive.limit+1).contains(blobs.count), events.count == 5 + 6*(blobs.count-1),
               let rule = events[1].result, EvalIndependence.allows(source:source,policy:rule)
         else { throw EvalFailure.invalid }
@@ -190,7 +191,7 @@ extension EvalTrace {
         func expect(_ kind: Kind, basis: Int? = nil, action: String? = nil, result: String? = nil) throws {
             let e = events[i]
             guard e.seq == i, e.kind == kind, e.revision == revision, e.basis == basis,
-                  e.action == action, e.result == result,
+                  e.action == action, e.result == result, e.payload == nil,
                   i == 0 || e.uptime_ns >= events[i-1].uptime_ns,
                   e.uptime_ns - events[0].uptime_ns <= EvalLive.lifetime else { throw EvalFailure.invalid }
             i += 1

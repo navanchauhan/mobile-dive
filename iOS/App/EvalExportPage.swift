@@ -27,19 +27,21 @@ struct EvalExportPage: View {
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
             Text("Export to Mac").font(Book.heading).accessibilityAddTraits(.isHeader)
-            Text("\(trace.schema == 1 ? "Scripted grid" : "Live board") · \(trace.blobs.count) frames · \(trace.run.uuidString.prefix(8))")
+            Text("\(trace.schema == 3 ? "Skydive session" : trace.schema == 1 ? "Scripted grid" : "Live board") · \(trace.blobs.count) frames · \(trace.run.uuidString.prefix(8))")
                 .font(Book.label)
             if !digest.isEmpty {
                 Text("Compare this file fingerprint with the one shown by the Mac replay tool before opening the run.")
                 fingerprint(digest,"export.digest")
             } else if let request = session.exportRequest {
-                Text("Compare all eight groups with the recipient fingerprint on your Mac. Confirm only if every group matches.")
+                Text("Compare all eight groups with the fingerprint shown on the Mac, or read to you by its owner. Confirm only if every group matches.")
                 fingerprint(request.recipient.fingerprint,"export.fingerprint")
-                Text("This Mac will be able to read the frames, choices, suggestions and timing for this run. No device keys are included.")
+                Text(trace.schema == 3
+                     ? "The owner of this Mac will be able to see every screen picture, typed text and reply, and hear any microphone audio in this session. You can’t take it back after sharing the file. No device keys are included."
+                     : "This Mac will be able to read the frames, choices, suggestions and timing for this run. No device keys are included.")
                 Button("I verified this Mac. Encrypt run") { confirm(request) }
                     .accessibilityIdentifier("export.confirm")
             } else {
-                Text("Run dive-replay recipient on your Mac. Paste its public code here. Never enter a private key or receiver token.")
+                Text("Paste the public code from the Mac that should open this run. To use your own Mac, run dive-replay recipient on it. If someone asked you for recordings, get the code and fingerprint from them directly. Never enter a private key.")
                 TextField("Mac public code",text:$code)
                     .font(Book.label).focused($typing).autocorrectionDisabled().textInputAutocapitalization(.never)
                     .keyboardType(.asciiCapable).frame(minHeight:44).accessibilityIdentifier("export.code")

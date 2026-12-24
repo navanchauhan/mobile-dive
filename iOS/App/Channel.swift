@@ -121,6 +121,48 @@ enum Gesture:Codable, Equatable {
         case .home,.spotlight,.switcher,.enter,.erase:return true
         }
     }
+    var traceSummary: (label: String, json: String) {
+        let obj: [String: Any]
+        let label: String
+        switch self {
+        case let .tap(x, y):
+            label = String(format: "tap(%.3f,%.3f)", x, y)
+            obj = ["type": "tap", "x": x, "y": y]
+        case let .drag(x1, y1, x2, y2, d):
+            label = String(format: "drag(%.3f,%.3f->%.3f,%.3f)", x1, y1, x2, y2)
+            obj = ["type": "drag", "x1": x1, "y1": y1, "x2": x2, "y2": y2, "duration": d]
+        case let .text(s):
+            label = "text(\(s.count) chars)"
+            obj = ["type": "text", "text": s]
+        case .enter:
+            label = "enter"
+            obj = ["type": "enter"]
+        case .erase:
+            label = "erase"
+            obj = ["type": "erase"]
+        case let .pinch(x, y, dir):
+            label = String(format: "pinch(%@,%.3f,%.3f)", dir.rawValue, x, y)
+            obj = ["type": "pinch", "x": x, "y": y, "direction": dir.rawValue]
+        case let .hold(x, y, d):
+            label = String(format: "hold(%.3f,%.3f,%.2fs)", x, y, d)
+            obj = ["type": "hold", "x": x, "y": y, "duration": d]
+        case .home:
+            label = "home"
+            obj = ["type": "home"]
+        case .spotlight:
+            label = "spotlight"
+            obj = ["type": "spotlight"]
+        case .switcher:
+            label = "switcher"
+            obj = ["type": "switcher"]
+        case let .open(name):
+            label = "open(\(name))"
+            obj = ["type": "open", "app": name]
+        }
+        let encoded = (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        return (label, encoded)
+    }
 }
 struct Input: Codable {
     let id:UUID

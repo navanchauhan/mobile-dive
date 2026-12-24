@@ -137,7 +137,7 @@ struct SettingsPage: View {
             }
             FlightSection {
                 Button { evaluating = true } label: {
-                    FlightRow(title: "Evaluation", note: "Live board and scripted grid") { RowAction() }
+                    FlightRow(title: "Evaluation", note: "Skydive sessions, live board and grid") { RowAction() }
                 }.buttonStyle(RowButton()).accessibilityIdentifier("flight.eval")
             }
             SettingsPrivacy(paired: paired, signedIn: signedIn, brain: brain, forget: { go(.forget) }, signOut: signOut)
@@ -333,7 +333,7 @@ private struct SettingsPrivacy: View {
                 ? "What your calls send and cost is under Your AI. Mobile Dive is an independent app."
                 : "Calls use your ChatGPT allowance. Mobile Dive is an independent app. Its experimental sign-in may appear as Codex.") {
             Outside(title: "Privacy", note: "What is shared, and with whom",
-                link: URL(string: "https://mobile-dive.web.app/privacy")!)
+                link: URL(string: "https://github.com/navanchauhan/mobile-dive/blob/ipad-support/Docs/Privacy.md")!)
             if signedIn {
                 Button { leaving = true } label: {
                     FlightRow(title: "Sign out of \(brain.account)")

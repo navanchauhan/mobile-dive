@@ -46,7 +46,7 @@ import Observation
         guard on else { return }
         do {
             runs = try store.list()
-            hasToken = try vault.read(.bearer) != nil
+            hasToken = try EvalUpload.available && vault.read(.bearer) != nil
         } catch { notice = "Local storage or Keychain unavailable." }
     }
     func stop() {
@@ -121,7 +121,7 @@ import Observation
             reviewed = try vault.keys(create:false).open(data,run:id)
             digest = EvalLimits.hash(data)
             state = store.state(id)
-        } catch { notice = "Unable to verify this run. It cannot be uploaded." }
+        } catch { notice = "Unable to verify this run. It cannot be exported." }
     }
     func delete(_ id: UUID, confirmed: Bool) {
         guard available, confirmed, runs.contains(id) else { return }
@@ -134,7 +134,7 @@ import Observation
     }
 
     func saveToken(_ value: String) {
-        guard available else { return }
+        guard available, EvalUpload.available else { return }
         do {
             guard EvalUpload.validToken(value) else { throw EvalFailure.invalid }
             try vault.save(.bearer,Data(value.utf8))
@@ -186,7 +186,11 @@ import Observation
             try store.mark(trace.run,complete:false)
             state = .uncertain
             notice = ""
-            let task = Task { [upload] in try await upload.transfer(data,token:token,schema:trace.schema) }
+            let task = Task { [upload] in
+                try await upload.transfer(data,token:token,schema:trace.schema,
+                                          source:trace.source,purpose:trace.purpose,
+                                          trainingAllowed:trace.training_allowed)
+            }
             transfer = task
             defer { transfer = nil }
             let result = try await withTaskCancellationHandler {

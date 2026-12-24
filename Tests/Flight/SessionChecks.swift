@@ -481,6 +481,27 @@ extension SessionChecks {
         precondition(got==Array(repeating:"failed",count:50))
         let gaps=zip(test.channel!.times.dropFirst(),test.channel!.times).map{$0-$1}
         precondition(gaps.allSatisfy{$0>=0.024} && test.channel!.messages.allSatisfy{$0.count<=16})
+
+        // Verify live Skydive session recording hooks fire in order on real commands, replies and user text,
+        // including pre-action frame flushing and batch grouping.
+        let rec=TestSession()
+        rec.present()
+        var recorded=[(String,String?,String?,String?)]()
+        var flushes=0
+        rec.onFlushFrame={ flushes += 1; recorded.append(("flush",nil,nil,nil)) }
+        rec.onRecord={ recorded.append(($0,$1,$2,$3)) }
+        rec.perform={ _ in true }
+        precondition(rec.say("Open Calculator"))
+        try await rec.message(["type":"computer.commands","updates":[
+            ["op":"ready","command_id":"r1","command":["type":"computer.click","x":360,"y":230]],
+            ["op":"ready","command_id":"r2","command":["type":"computer.ink","tool":"text1","text":"Done."]]
+        ]])
+        let kinds=recorded.map(\.0)
+        precondition(kinds == ["flush","user_text","flush","proposed","dispatched","receipt","model_reply"], "Unexpected recorded kinds: \(kinds)")
+        precondition(flushes == 2 && recorded[1].3 == "Open Calculator" && recorded[3].1 == "computer.click")
+        precondition((recorded[3].3 ?? "").contains("\"batch_id\":1") && (recorded[3].3 ?? "").contains("\"batch_size\":2"))
+        precondition(recorded[5].2 == "succeeded" && recorded[6].1 == "computer.ink#1" && recorded[6].3 == "Done.")
+        precondition(rec.wantRecordNextFrame)
     }
 }
 
@@ -523,6 +544,10 @@ final class TestSession {
     var book: TaskBook?
     var counters=[String:Int]()
     var onStep:((SessionStep)->Void)?
+    var onRecord:((String,String?,String?,String?)->Void)?
+    var onFlushFrame:(()->Void)?
+    var wantRecordNextFrame=false
+    var recordBatchSeq=0
     var scrolling=false
     var ended=false,active=true,alive=true,checking=false,pending=false
     var frame:CGImage?

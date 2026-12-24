@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 import CryptoKit
 
 private func check(_ flag: Bool, line: Int = #line) {
@@ -15,6 +16,7 @@ private final class MockReceiver {
     var creates = 0, puts = 0, seals = 0
     var saved = [Int:Data]()
     var expectsBoard = false
+    var expectsSkydive = false
     var sealed = false
     var digest = ""
     var transport: EvalUpload { EvalUpload { try await self.receive($0) } }
@@ -30,9 +32,12 @@ private final class MockReceiver {
             check(r.httpMethod == "POST")
             let meta = try JSONSerialization.jsonObject(with:bytes) as! [String:[String:Any]]
             check(meta.count == 1 && meta["meta"]!.count == 4)
-            check(meta["meta"]!["source"] as? String == (expectsBoard ? "owned_board_v1" : "builtin_grid_v1"))
-            check(meta["meta"]!["schema"] as? Int == (expectsBoard ? 2 : 1))
-            check(meta["meta"]!["training_allowed"] as? Bool == false && meta["meta"]!["purpose"] as? String == "eval")
+            let expectedSource = expectsSkydive ? "skydive_live_v1" : (expectsBoard ? "owned_board_v1" : "builtin_grid_v1")
+            let expectedSchema = expectsSkydive ? 3 : (expectsBoard ? 2 : 1)
+            let expectedPurpose = expectsSkydive ? "finetune" : "eval"
+            check(meta["meta"]!["source"] as? String == expectedSource)
+            check(meta["meta"]!["schema"] as? Int == expectedSchema)
+            check(meta["meta"]!["training_allowed"] as? Bool == expectsSkydive && meta["meta"]!["purpose"] as? String == expectedPurpose)
             if fault == .lostCreate { throw URLError(.timedOut) }
             if fault == .wait { try await Task.sleep(for:.seconds(3)) }
             return try response(201,["session_id":id,"limits":["max_chunk_bytes":EvalLimits.chunk,
@@ -414,6 +419,208 @@ private final class MockReceiver {
         print("PASS off and denied, RAM discard, grid run, verified offline review, missing token, confirmation, cancel/restart, no replay, full spool and manual delete")
         try exports(store)
         try await live(store)
+        try await skydiveLive(store)
         try await transport()
+    }
+
+    static func sampleImage(width: Int, height: Int, shade: CGFloat) -> CGImage {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                            bytesPerRow: 0, space: space,
+                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.setFillColor(red: shade, green: 0.3, blue: 1.0 - shade, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage()!
+    }
+
+    @MainActor static func skydiveLive(_ store: EvalStore) async throws {
+        var t: UInt64 = 1_000_000_000
+        let recorder = SkydiveRecorder { t += 500_000; return t }
+
+        // Default off: begin refuses unless explicitly armed with consent.
+        check(!recorder.armed && !recorder.active)
+        check(!recorder.begin(width: 1068, height: 1536, pad: true, folds: false, deviceName: "iPad"))
+        recorder.arm(consented: false, includeAudio: true)
+        check(!recorder.armed)
+        check(!recorder.begin(width: 1068, height: 1536, pad: true, folds: false, deviceName: "iPad"))
+
+        // Arm with consent and start a live Skydive session with system instructions.
+        recorder.arm(consented: true, includeAudio: true)
+        check(recorder.armed && recorder.includeAudio)
+        check(recorder.begin(width: 1068, height: 1536, pad: true, folds: false, deviceName: "iPad",
+                             instructions: "You are Mobile Dive test prompt.", earlier: "{\"step\":1}"))
+        check(recorder.active)
+
+        // Feed 48 kHz mono Int16 PCM audio (48000 samples = 1.0s -> 16000 samples at 16 kHz = 32000 bytes).
+        let halfSec48k = [Int16](repeating: 1200, count: 24_000).withUnsafeBytes { Data($0) }
+        recorder.appendAudio(halfSec48k)
+
+        // Record Frame 1 at t=1.0s.
+        let img1 = sampleImage(width: 1068, height: 1536, shade: 0.2)
+        recorder.recordFrame(img1, area: CGRect(x: 0, y: 0, width: 1, height: 1), capturedAt: 10.0, reason: "sent", force: true)
+        // Passive frame arriving only 100ms later is throttled...
+        t += 100_000_000
+        let img1b = sampleImage(width: 1068, height: 1536, shade: 0.4)
+        recorder.recordFrame(img1b, area: CGRect(x: 0, y: 0, width: 1, height: 1), capturedAt: 10.1, reason: "sent", force: false)
+        check(recorder.frameCount == 1)
+        // ...but an explicit pre_action flush with force=true captures that exact frame immediately!
+        recorder.recordFrame(img1b, area: CGRect(x: 0, y: 0, width: 1, height: 1), capturedAt: 10.1, reason: "pre_action", force: true)
+        check(recorder.frameCount == 2)
+        // A repeated pre_action flush with the same capturedAt does NOT create a duplicate frame.
+        recorder.recordFrame(img1b, area: CGRect(x: 0, y: 0, width: 1, height: 1), capturedAt: 10.1, reason: "pre_action", force: true)
+        check(recorder.frameCount == 2)
+
+        t += 400_000_000
+        recorder.record(kind: "user_text", payload: "Open Calculator and multiply 47 by 29")
+        recorder.record(kind: "proposed", action: "computer.text", result: "cmd-1",
+                        payload: "{\"batch_id\":1,\"batch_index\":0,\"batch_size\":1,\"command\":{\"text\":\"[[skydive:open:Calculator]]\",\"type\":\"computer.text\"},\"command_id\":\"cmd-1\"}")
+        recorder.record(kind: "dispatched", action: "open(Calculator)", result: "cmd-1",
+                        payload: "{\"app\":\"Calculator\",\"type\":\"open\"}")
+        recorder.record(kind: "receipt", action: "computer.text", result: "succeeded",
+                        payload: "{\"command_id\":\"cmd-1\",\"elapsed_s\":0.25}")
+        recorder.record(kind: "view", payload: "{\"after\":10.4,\"view_rev\":2}")
+
+        // Simulate a 300ms audio gap + TTS speaking echo on the next turn.
+        t += 300_000_000
+        recorder.setTTSSpeaking(true)
+        recorder.appendAudio(halfSec48k)
+        let img2 = sampleImage(width: 1068, height: 1536, shade: 0.8)
+        recorder.recordFrame(img2, area: CGRect(x: 0, y: 0, width: 1, height: 1), capturedAt: 10.8, reason: "after_action", force: true)
+        t += 200_000_000
+        recorder.record(kind: "proposed", action: "computer.click", result: "cmd-2",
+                        payload: "{\"batch_id\":2,\"batch_index\":0,\"batch_size\":2,\"command\":{\"type\":\"computer.click\",\"x\":540,\"y\":780},\"command_id\":\"cmd-2\"}")
+        recorder.record(kind: "dispatched", action: "tap(0.506,0.508)", result: "cmd-2",
+                        payload: "{\"type\":\"tap\",\"x\":0.506,\"y\":0.508}")
+        recorder.record(kind: "receipt", action: "computer.click", result: "succeeded",
+                        payload: "{\"command_id\":\"cmd-2\",\"elapsed_s\":0.42}")
+        recorder.record(kind: "confirm_ask", action: "computer.confirm", result: "cmd-3", payload: "Send message?")
+        recorder.record(kind: "confirm_reply", action: "computer.confirm", result: "allow", payload: "cmd-3")
+        recorder.record(kind: "model_reply", action: "computer.ink#2", result: "answer", payload: "47 times 29 is 1,363.")
+        recorder.setTTSSpeaking(false)
+
+        // Stop audio synchronously and verify late audio is ignored.
+        recorder.stopAudio()
+        recorder.appendAudio(halfSec48k)
+
+        var items = [EvalVault.Item: Data]()
+        let vault = EvalVault(read: { items[$0] }, save: { items[$0] = $1 }, removeToken: { items[.bearer] = nil })
+        let saved = await recorder.finish(reason: "stopped", saveTo: store, vault: vault)
+        guard let trace = saved else { fatalError("Expected saved Skydive trace") }
+
+        // Automatically disarms after finish.
+        check(!recorder.armed && !recorder.active)
+        check(trace.schema == 3 && trace.source == "skydive_live_v1" && trace.purpose == "finetune" && trace.training_allowed)
+        check(trace.blobs.count == 3)
+        check(trace.blobs[0].width! <= EvalSkydive.maxFrameEdge && trace.blobs[0].height! <= EvalSkydive.maxFrameEdge)
+        check(EvalSkydive.validJPEG(trace.blobs[0].pixels) && EvalSkydive.validJPEG(trace.blobs[2].pixels))
+        check(trace.audio_pcm16_16k?.count == 32_000)
+
+        // Verify encrypted store readback, wrong-key/tamper rejection, and mock upload.
+        let spy = MockReceiver()
+        spy.expectsSkydive = true
+        let session = EvalSession(store: store, vault: vault, upload: spy.transport)
+        session.enable(true)
+        check(session.runs.contains(trace.run))
+        session.review(trace.run)
+        check(session.reviewed == trace)
+        let sealedBytes = try store.load(trace.run)
+        rejects { _ = try EvalKeys().open(sealedBytes, run: trace.run) }
+        var corrupt = sealedBytes; corrupt[48] ^= 1
+        rejects { _ = try vault.keys(create: false).open(corrupt, run: trace.run) }
+
+        session.saveToken("mock-only")
+        await session.send(confirmed: true)
+        check(session.state == .uploaded && spy.creates == 1 && spy.seals == 1)
+
+        // Export to Mac via HPKE .dive, replay, and unpack into Gemma dataset directory.
+        let macKey = Curve25519.KeyAgreement.PrivateKey()
+        let macRecipient = EvalRecipient(key: macKey.publicKey)
+        try session.prepareExport(run: trace.run, code: macRecipient.code)
+        let reqID = session.exportRequest!.id
+        let diveBytes = try session.export(reqID, confirmedFingerprint: macRecipient.fingerprint)
+        let diveURL = store.root.appendingPathComponent("skydive.dive")
+        try diveBytes.write(to: diveURL)
+        defer { try? FileManager.default.removeItem(at: diveURL) }
+
+        var replayPages = [String]()
+        try EvalReplay.replay(diveURL, key: macKey, verify: { $0 == EvalExport.fingerprint(diveBytes) }) { page in
+            replayPages.append(page)
+            return "n"
+        }
+        check(replayPages.count == 3 && replayPages[0].contains("Skydive live session") && replayPages[2].contains("computer.click"))
+
+        let unpackDir = store.root.appendingPathComponent("unpacked-gemma", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: unpackDir) }
+        let unpackedCount = try EvalReplay.unpack(diveURL, to: unpackDir, key: macKey,
+                                                  verify: { $0 == EvalExport.fingerprint(diveBytes) })
+        check(unpackedCount == 3)
+        let f1 = try Data(contentsOf: unpackDir.appendingPathComponent("frames/frame_0001.jpg"))
+        let f2 = try Data(contentsOf: unpackDir.appendingPathComponent("frames/frame_0002.jpg"))
+        let f3 = try Data(contentsOf: unpackDir.appendingPathComponent("frames/frame_0003.jpg"))
+        check(f1 == trace.blobs[0].pixels && f2 == trace.blobs[1].pixels && f3 == trace.blobs[2].pixels)
+        let wav = try Data(contentsOf: unpackDir.appendingPathComponent("audio.wav"))
+        check(wav.count == 44 + 32_000 && String(decoding: wav.prefix(4), as: UTF8.self) == "RIFF")
+        let jsonlText = try String(contentsOf: unpackDir.appendingPathComponent("trajectory.jsonl"), encoding: .utf8)
+        let jsonlLines = jsonlText.split(separator: "\n")
+        check(jsonlLines.count == 3)
+        let step1 = try JSONSerialization.jsonObject(with: Data(jsonlLines[1].utf8)) as! [String: Any]
+        let step2 = try JSONSerialization.jsonObject(with: Data(jsonlLines[2].utf8)) as! [String: Any]
+        // Frame 2 (pre_action flushed!) carries the Open Calculator action and clean (non-TTS) audio clip.
+        check(step1["image"] as? String == "frames/frame_0002.jpg" && step1["next_image"] as? String == "frames/frame_0003.jpg")
+        check(step1["coord_space"] as? String == "normalized_0_1" && step1["canvas_width"] as? Int == 1068)
+        check((step1["user_texts"] as? [String]) == ["Open Calculator and multiply 47 by 29"])
+        check((step1["actions"] as? [[String: Any]])?.first?["batch_id"] as? Int == 1)
+        check(step1["audio_has_tts_echo"] as? Bool == false)
+        if let clip = step1["audio_clip"] as? String {
+            let clipData = try Data(contentsOf: unpackDir.appendingPathComponent(clip))
+            check(clipData.count > 44 && String(decoding: clipData.prefix(4), as: UTF8.self) == "RIFF")
+        } else { check(false) }
+        // Frame 3 carries batch_id=2 grouped into a single turn with both the click and the model reply, plus TTS echo flag!
+        check(step2["audio"] as? String == "audio.wav" && step2["audio_has_tts_echo"] as? Bool == true)
+        let turns2 = step2["turns"] as? [[String: Any]] ?? []
+        check(turns2.count == 1 && turns2[0]["batch_id"] as? Int == 2)
+        check((turns2[0]["actions"] as? [[String: Any]])?.count == 1)
+        check((turns2[0]["model_replies"] as? [[String: Any]])?.first?["text"] as? String == "47 times 29 is 1,363.")
+        let traceManifest = try JSONSerialization.jsonObject(with: Data(contentsOf: unpackDir.appendingPathComponent("trace.json"))) as! [String: Any]
+        check(traceManifest["system_instructions"] as? String == "You are Mobile Dive test prompt.")
+        check(traceManifest["earlier_context"] as? String == "{\"step\":1}")
+
+        // Reject tampered schema 3 traces.
+        let badJSON = String(decoding: try JSONEncoder().encode(trace), as: UTF8.self)
+        for (old, new) in [("skydive_live_v1", "unknown"), ("\"training_allowed\":true", "\"training_allowed\":false"),
+                           (trace.blobs[0].sha256, "0000")] {
+            let tampered = try JSONDecoder().decode(EvalTrace.self, from: Data(badJSON.replacingOccurrences(of: old, with: new).utf8))
+            rejects { try tampered.validate() }
+        }
+
+        session.delete(trace.run, confirmed: true)
+        check(try store.list().isEmpty)
+
+        // Reaching a limit closes the recording. It never costs the whole session.
+        let full = CGRect(x: 0, y: 0, width: 1, height: 1)
+        var now: UInt64 = 1
+        func limited(_ fill: (SkydiveRecorder) -> Void) async -> EvalTrace? {
+            let r = SkydiveRecorder { now += 1; return now }
+            r.arm(consented: true, includeAudio: false)
+            check(r.begin(width: 1068, height: 1536, pad: true, folds: false, deviceName: "iPad"))
+            r.recordFrame(img1, area: full, capturedAt: 1, reason: "sent", force: true)
+            fill(r)
+            return await r.finish(reason: "stopped")
+        }
+        let long = await limited { r in
+            now += EvalSkydive.lifetimeNs + 1
+            r.recordFrame(img2, area: full, capturedAt: 2, reason: "sent", force: true)
+            r.record(kind: "user_text", payload: "late")
+        }
+        check(long?.blobs.count == 1 && long?.events.last?.result == "stopped_budget_reached")
+        let busy = await limited { r in
+            for _ in 0..<EvalSkydive.maxEvents { r.record(kind: "view") }
+            r.recordFrame(img2, area: full, capturedAt: 2, reason: "sent", force: true)
+        }
+        check(busy?.blobs.count == 1 && busy?.events.count == EvalSkydive.maxEvents)
+        let wide = await limited { $0.record(kind: "user_text", payload: "a" + String(repeating: "\u{754C}", count: 9_000)) }
+        let kept = wide?.events.first { $0.kind == .user_text }?.payload ?? ""
+        check(kept.hasPrefix("a\u{754C}") && (16_000...EvalSkydive.maxPayloadBytes).contains(kept.utf8.count) && !kept.contains("\u{FFFD}"))
+        print("PASS live Skydive recording (schema 3), JPEG resize/encode, 48k->16k audio + WAV, HPKE vault/upload, Mac .dive export, replay and Gemma trajectory.jsonl unpack")
     }
 }

@@ -322,6 +322,22 @@ struct LiveView: View {
                 if settled && !model.checked {
                     Hairline().padding(.top, 14)
                     SpeakSwitch()
+                    if model.recordingArmed {
+                        Hairline()
+                        HStack {
+                            Text("Recording armed · Screen, actions\(model.recordingAudio ? " & mic" : "")")
+                                .font(Book.note).foregroundStyle(FlightPalette.action)
+                                .accessibilityIdentifier("flight.recording.armed")
+                            Spacer(minLength: 8)
+                            Button("Disarm") { model.disarmRecording() }
+                                .buttonStyle(FlightTextButton())
+                                .accessibilityIdentifier("flight.recording.disarm")
+                        }
+                    } else if !model.lastRecordingNotice.isEmpty {
+                        Hairline()
+                        Text(model.lastRecordingNotice).font(Book.note).foregroundStyle(FlightPalette.detail)
+                            .accessibilityIdentifier("flight.recording.notice")
+                    }
                     Hairline()
                 }
                 if interrupted, let fault = model.fault {
@@ -332,6 +348,16 @@ struct LiveView: View {
                             .buttonStyle(FlightTextButton()).accessibilityIdentifier("flight.dismiss")
                     }
                 } else if live {
+                    if model.recordingActive {
+                        HStack(spacing: 16) {
+                            Text("Recording Skydive session").font(Book.label).foregroundStyle(FlightPalette.action)
+                                .accessibilityIdentifier("flight.recording.active")
+                            Button("Save now") { model.stopRecordingNow(discard: false) }
+                                .buttonStyle(FlightTextButton())
+                            Button("Discard", role: .destructive) { model.stopRecordingNow(discard: true) }
+                                .buttonStyle(FlightTextButton())
+                        }
+                    }
                     ProgressView(value: level).progressViewStyle(.linear)
                         .accessibilityLabel("Microphone level").padding(.top, 14)
                 } else if model.checked {

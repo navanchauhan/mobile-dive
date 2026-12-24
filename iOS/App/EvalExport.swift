@@ -23,7 +23,7 @@ struct EvalRecipient {
 enum EvalExport {
     private static let magic = Data("MobileDive/EvalExport/1\n".utf8)
     private static let suite = HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly
-    static let limit = 4 * 1024 * 1024
+    static let limit = EvalLimits.session
 
     static func fingerprint(_ bytes: Data) -> String {
         let hash = Array(EvalLimits.hash(bytes))

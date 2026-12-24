@@ -33,8 +33,11 @@ import Security
 
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard args == ["create"] || args == ["recipient"] || (args.count == 2 && args[0] == "replay") else {
-            print("Usage: dive-replay create | recipient | replay FILE")
+        let valid = args == ["create"] || args == ["recipient"] ||
+            (args.count == 2 && args[0] == "replay") ||
+            (args.count == 3 && args[0] == "unpack")
+        guard valid else {
+            print("Usage: dive-replay create | recipient | replay FILE | unpack FILE OUTDIR")
             return
         }
         guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 else {
@@ -46,6 +49,15 @@ import Security
             if args.count == 1 {
                 let recipient = EvalRecipient(key:key.publicKey)
                 print("Mac public code\n\(recipient.code)\nRecipient fingerprint\n\(recipient.fingerprint)")
+                return
+            }
+            if args[0] == "unpack" {
+                let count = try EvalReplay.unpack(URL(fileURLWithPath:args[1]),
+                                                  to:URL(fileURLWithPath:args[2]),key:key) { digest in
+                    print("File fingerprint\n\(digest)\nCompare all eight groups with the exporting device. Type match to unpack.")
+                    return readLine() == "match"
+                }
+                print("Unpacked \(count) frames, trace.json and trajectory.jsonl to \(args[2])")
                 return
             }
             try EvalReplay.replay(URL(fileURLWithPath:args[1]),key:key) { digest in

@@ -30,7 +30,7 @@ echo "Flight UI logs and screenshots in $d"
 # account client, WebRTC, developer services or the native input library.
 mkdir "$d/App" "$d/Checks"
 cp Tests/Flight/Check.swift "$d/Checks/"
-cp iOS/App/{App,TaskPage,TaskMemory,Channel,LaunchName,Brain,RouterSetup,RouterModels,YourAIPage,AdvancedPage,RouterPage,TapReceipt,LiveView,Page,EvalTrace,EvalLive,EvalExport,EvalExportPage,EvalBoardPage,EvalStorage,EvalUpload,EvalSession,EvalPage,SettingsPage,HelpPage,BetterVoice,ActionSpeed,StartAction,FlightGuide,FlightOpening,FlightFault,FaultView,FlightSupport,FlightStyle,OwnerAsk,ScreenPose,StartGate}.swift Tests/Flight/LiveDouble.swift "$d/App/"
+cp iOS/App/{App,TaskPage,TaskMemory,Channel,LaunchName,Brain,RouterSetup,RouterModels,YourAIPage,AdvancedPage,RouterPage,TapReceipt,LiveView,Page,EvalTrace,EvalLive,EvalSkydive,EvalSkydivePage,EvalExport,EvalExportPage,EvalBoardPage,EvalStorage,EvalUpload,EvalSession,EvalPage,SettingsPage,HelpPage,BetterVoice,ActionSpeed,StartAction,FlightGuide,FlightOpening,FlightFault,FaultView,FlightSupport,FlightStyle,OwnerAsk,ScreenPose,StartGate}.swift Tests/Flight/LiveDouble.swift "$d/App/"
 cp iOS/App/{CallControl.swift,TypingLayout.swift,KeyboardLayouts.json,Voice*.swift,*.metal} "$d/App/"
 sed -n '/^enum SoloPhase /p' iOS/App/Consent.swift > "$d/App/Phase.swift"
 grep -q 'enum SoloPhase' "$d/App/Phase.swift"
@@ -44,7 +44,7 @@ b=s.index('@MainActor final class FlightModel')
 (p/'App/Model.swift').write_text(s[:a]+pathlib.Path('Tests/Flight/Services.swift').read_text()+'\n'+s[b:])
 PY
 if [[ "$mode" == tests && "${FLIGHT_EVAL_MAC:-0}" == 1 ]]; then
-    swiftc -parse-as-library iOS/App/Eval{Trace,Live,Export}.swift Tools/EvalReplay.swift Tests/Flight/ExportBridge.swift -o "$d/bridge"
+    swiftc -parse-as-library iOS/App/Eval{Trace,Live,Skydive,Export}.swift Tools/EvalReplay.swift Tests/Flight/ExportBridge.swift -o "$d/bridge"
 fi
 cd "$d"
 if [[ -x ./bridge ]]; then
@@ -101,6 +101,11 @@ schemes:
     test:
       targets: [Checks]
 YAML
+# FLIGHT_AUDIENCE=DIVE_PUBLIC checks the build for outside testers.
+if [[ -n "${FLIGHT_AUDIENCE:-}" ]]; then
+    sed -i '' "s/^    SWIFT_VERSION: .*/&\\
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: '\$(inherited) DEBUG $FLIGHT_AUDIENCE'/" project.yml
+fi
 xcodegen generate >/dev/null
 # FLIGHT_SIM_ID is opt-in for --preview only. Never address a "booted"
 # alias, an attached iPhone, or the release app.
