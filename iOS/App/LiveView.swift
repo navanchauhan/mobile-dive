@@ -130,7 +130,7 @@ struct LiveView: View {
                         sheet = nil
                     }
                 case .settings:
-                    SettingsPage(
+                    SettingsPage(model: model,
                         paired: setup.paired, signedIn: model.signedIn, canSignIn: setup.paired && (model.readyForLogin || model.brain.routed),
                         brain: model.brain, use: model.use,
                         go: { step in

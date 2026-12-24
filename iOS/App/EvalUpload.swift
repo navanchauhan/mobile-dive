@@ -59,8 +59,8 @@ struct EvalUpload {
 
     /// The caller records an attempt before the first network call. Creation
     /// and seal never retry. Only a byte-identical PUT can be retried.
-    func transfer(_ bytes: Data, token: String) async throws -> String {
-        guard Self.validToken(token), (1...EvalLimits.session).contains(bytes.count) else { throw EvalFailure.denied }
+    func transfer(_ bytes: Data, token: String, schema: Int = 1) async throws -> String {
+        guard schema == 1 || schema == 2, Self.validToken(token), (1...EvalLimits.session).contains(bytes.count) else { throw EvalFailure.denied }
         func request(_ suffix: String, _ data: Data, put: Bool = false) throws -> URLRequest {
             guard let url = URL(string:Self.root+suffix), Self.allowed(url) else { throw EvalFailure.invalid }
             var r = URLRequest(url:url)
@@ -71,7 +71,10 @@ struct EvalUpload {
             if put { r.setValue(EvalLimits.hash(data),forHTTPHeaderField:"X-Chunk-SHA256") }
             return r
         }
-        let meta = Data(#"{"meta":{"schema":1,"purpose":"eval","source":"builtin_grid_v1","training_allowed":false}}"#.utf8)
+        let meta = try JSONSerialization.data(withJSONObject:["meta":[
+            "schema":schema, "purpose":"eval", "training_allowed":false,
+            "source":schema == 1 ? "builtin_grid_v1" : EvalIndependence.board
+        ]])
         try Task.checkCancellation()
         let created = try await send(request("",meta))
         guard created.status == 201 else { throw EvalFailure.uncertain }

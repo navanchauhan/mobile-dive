@@ -14,6 +14,7 @@ private final class MockReceiver {
     var fault: Fault = .none
     var creates = 0, puts = 0, seals = 0
     var saved = [Int:Data]()
+    var expectsBoard = false
     var sealed = false
     var digest = ""
     var transport: EvalUpload { EvalUpload { try await self.receive($0) } }
@@ -29,7 +30,9 @@ private final class MockReceiver {
             check(r.httpMethod == "POST")
             let meta = try JSONSerialization.jsonObject(with:bytes) as! [String:[String:Any]]
             check(meta.count == 1 && meta["meta"]!.count == 4)
-            check(meta["meta"]!["source"] as? String == "builtin_grid_v1" && meta["meta"]!["training_allowed"] as? Bool == false)
+            check(meta["meta"]!["source"] as? String == (expectsBoard ? "owned_board_v1" : "builtin_grid_v1"))
+            check(meta["meta"]!["schema"] as? Int == (expectsBoard ? 2 : 1))
+            check(meta["meta"]!["training_allowed"] as? Bool == false && meta["meta"]!["purpose"] as? String == "eval")
             if fault == .lostCreate { throw URLError(.timedOut) }
             if fault == .wait { try await Task.sleep(for:.seconds(3)) }
             return try response(201,["session_id":id,"limits":["max_chunk_bytes":EvalLimits.chunk,
@@ -127,6 +130,133 @@ private final class MockReceiver {
         print("PASS host refusal, 4 MiB split, 64 MiB ceiling, lost create, bounded identical retry, conflict, partial seal, full digest, immutable seal")
     }
 
+    private final class RuleDouble: EvalBoardPolicy {
+        var provenance = EvalIndependence.rule
+        func suggestion(for board: EvalBoard) -> EvalBoard.Direction? { EvalLocalRule().suggestion(for:board) }
+    }
+    @MainActor static func live(_ store: EvalStore) async throws {
+        let spy = MockReceiver()
+        spy.expectsBoard = true
+        var items = [EvalVault.Item:Data](), reads = 0
+        let vault = EvalVault(read:{ reads += 1; return items[$0] },save:{ items[$0] = $1 },removeToken:{})
+        func page() -> EvalSession { EvalSession(store:store,vault:vault,upload:spy.transport) }
+        let page1 = page()
+        check(page1.requestLive() == nil && reads == 0)
+        page1.enable(true)
+        let denied = page1.requestLive()!
+        page1.startLive(denied,consented:false)
+        page1.startLive(denied,consented:true)
+        check(page1.live == nil)
+        page1.startLive(page1.requestLive()!,consented:true,source:"external")
+        check(!page1.enabled && page1.live == nil)
+        page1.enable(true)
+        let policy = RuleDouble()
+        let revoked = page1.requestLive()!
+        page1.startLive(revoked,consented:true,policy:policy)
+        policy.provenance = "unauthorized"
+        page1.perform(.target(4),run:revoked,revision:1)
+        check(!page1.enabled && page1.live == nil)
+        for loss in [EvalEligibility(active:false,unlocked:true,idle:true,requestPending:false),
+                     .init(active:true,unlocked:false,idle:true,requestPending:false),
+                     .init(active:true,unlocked:true,idle:false,requestPending:false),
+                     .init(active:true,unlocked:true,idle:true,requestPending:true)] {
+            check(!loss.allowed)
+            page1.enable(true)
+            let pending = page1.requestLive()!
+            page1.enable(false)
+            page1.enable(true)
+            page1.startLive(pending,consented:true)
+            check(page1.live == nil)
+            let id = page1.requestLive()!
+            page1.startLive(id,consented:true)
+            page1.perform(.target(5),run:id,revision:1)
+            check(page1.live?.steps == 1)
+            page1.enforce(loss)
+            check(!page1.enabled && page1.live == nil)
+            page1.perform(.follow,run:id,revision:2)
+            page1.finishLive(run:id,revision:2)
+            check(page1.runs.isEmpty)
+            page1.enable(true)
+            let fresh = page1.requestLive()!
+            page1.startLive(fresh,consented:true)
+            page1.expire(id)
+            page1.perform(.target(7),run:id,revision:1)
+            check(page1.live?.id == fresh && page1.live?.steps == 0)
+            page1.stop()
+            page1.startLive(fresh,consented:true)
+            check(page1.live == nil)
+        }
+        var t: UInt64 = 100
+        let expired = page1.requestLive()!
+        page1.startLive(expired,consented:true,clock:{t})
+        t += EvalLive.lifetime + 1
+        page1.perform(.move(.up),run:expired,revision:1)
+        check(page1.live == nil && items.isEmpty)
+        check(try store.list().isEmpty)
+        print("PASS board off, denied/reused consent, origin refusal, eligibility loss, lock, background, call/reconnect, pending intent, discard, timeout and late callbacks")
+
+        page1.enable(true)
+        let id = page1.requestLive()!
+        page1.startLive(id,consented:true,clock:{ t += 1_000; return t })
+        page1.start(consented:true)
+        check(page1.draft == nil && page1.requestLive() == nil)
+        page1.perform(.move(.left),run:id,revision:1)
+        page1.perform(.move(.right),run:id,revision:1)
+        page1.finishLive(run:id,revision:1)
+        check(page1.live?.steps == 1 && page1.live?.board.marker == 0)
+        page1.perform(.target(11),run:id,revision:2)
+        check(page1.live?.suggestion == .right)
+        page1.perform(.follow,run:id,revision:3)
+        page1.perform(.move(.down),run:id,revision:4)
+        let observed = page1.live!.frame
+        check(page1.live?.board.marker == 5 && observed.pixels == EvalBoard(marker:5,goal:11).raster())
+        page1.finishLive(run:id,revision:5)
+        check(page1.live == nil && page1.runs == [id])
+        page1.enable(false)
+        let origin = page()
+        origin.enable(true)
+        origin.saveToken("mock-only")
+        await origin.send(confirmed:true)
+        check(spy.creates == 0)
+        origin.review(id)
+        guard let trace = origin.reviewed else { throw EvalFailure.invalid }
+        let ciphertext = try store.load(id)
+        check(trace.blobs.last == observed && trace.events.count == 29 && trace.schema == 2)
+        check(trace.events[8].result == "unchanged" && trace.events[14].result == "changed")
+        check(trace.events[16].action == "follow" && trace.events[16].basis == 13)
+        check(trace.events[17].action == "move right" && trace.events[18].result == "accepted")
+        check(trace.events[20].basis == 19 && trace.events[20].result == "changed")
+        check(trace.events[27].uptime_ns - trace.events[0].uptime_ns == 27_000)
+        let keys = try vault.keys(create:false)
+        rejects { _ = try EvalKeys().open(ciphertext,run:id) }
+        var broken = ciphertext; broken[60] ^= 1
+        rejects { _ = try keys.open(broken,run:id) }
+        let json = String(decoding:try JSONEncoder().encode(trace),as:UTF8.self)
+        for (old,new) in [("owned_board_v1","provider"),("horizontal_first_v1","external"),("false","true"),
+                          ("target 11","target 99"),("move down","move left"),("unchanged","changed"),
+                          ("\"basis\":13","\"basis\":2"),("right","up"),("accepted","pending"),
+                          (observed.sha256,"invalid")] {
+            let invalid = try JSONDecoder().decode(EvalTrace.self,from:Data(json.replacingOccurrences(of:old,with:new).utf8))
+            check(invalid != trace)
+            rejects { _ = try keys.seal(invalid) }
+        }
+        await origin.send(confirmed:false)
+        check(spy.creates == 0)
+        spy.fault = .timedOutPUT
+        await origin.send(confirmed:true)
+        await origin.send(confirmed:true)
+        check(origin.state == .uploaded && spy.creates == 1 && spy.seals == 1 && spy.puts == 2)
+        check(spy.saved[0] == ciphertext && spy.digest == EvalLimits.hash(ciphertext))
+        origin.delete(id,confirmed:true)
+        check(try store.list().isEmpty && spy.saved[0] == ciphertext)
+        var maxRun = try EvalLive(id:UUID(),source:EvalIndependence.board,policy:EvalLocalRule(),clock:{100})
+        for n in 0..<EvalLive.limit { try maxRun.accept(.target(n % 12)) }
+        rejects { try maxRun.accept(.target(2)) }
+        let full = try maxRun.finish()
+        check(try keys.open(keys.seal(full),run:full.run) == full)
+        print("PASS board human and rule paths, stale revision, unchanged/changed frames, 29 events, origin replay, tamper/wrong recipient, review, mock retry and seal, local deletion, 128-step bound")
+    }
+
     @MainActor static func main() async throws {
         let store = EvalStore(root:URL(fileURLWithPath:CommandLine.arguments[1]).appendingPathComponent("sealed"))
         var fixture = EvalTrace.Fixture()
@@ -183,6 +313,7 @@ private final class MockReceiver {
         rejects { _ = try store.load(interrupted) }
         next.delete(interrupted,confirmed:true); check(try store.list().isEmpty)
         print("PASS off and denied, RAM discard, grid run, verified offline review, missing token, confirmation, cancel/restart, no replay, full spool and manual delete")
+        try await live(store)
         try await transport()
     }
 }

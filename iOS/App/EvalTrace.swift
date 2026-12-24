@@ -14,21 +14,26 @@ enum EvalLimits {
     }
 }
 
-/// One closed fixture vocabulary. No entry point takes a screenshot, arbitrary
+/// Closed, versioned board vocabularies. No entry point takes a screenshot, arbitrary
 /// text, model output, audio, a provider callback or a device command.
 struct EvalTrace: Codable, Equatable {
     struct Frame: Codable, Equatable {
         let revision: Int
         let pixels: Data
         let sha256: String
+        init(revision: Int, pixels: Data) {
+            self.revision = revision
+            self.pixels = pixels
+            sha256 = EvalLimits.hash(pixels)
+        }
         init(_ revision: Int, marker: Int) {
             self.revision = revision
             pixels = Data((0..<6).map { $0 == marker ? 255 : 0 })
             sha256 = EvalLimits.hash(pixels)
         }
     }
-    enum Kind: String, Codable, CaseIterable {
-        case consent, context, frame, proposed, dispatched, receipt, observed, outcome, end
+    enum Kind: String, Codable {
+        case consent, context, frame, proposed, dispatched, receipt, observed, outcome, end, input, advice
     }
     struct Event: Codable, Equatable {
         let seq: Int
@@ -57,10 +62,11 @@ struct EvalTrace: Codable, Equatable {
     /// Semantic allowlist, including the two raster blobs and every causal edge.
     /// Replay validates stored data without invoking the fixture.
     func validate() throws {
+        if schema == 2 { return try validateLive() }
         guard schema == 1, epoch == 1, source == "builtin_grid_v1", purpose == "eval", !training_allowed,
               clock == "uptime_ns", width == 3, height == 2, geometry == "row_major_top_left_gray8",
               objective == "move_right_once", blobs == [Frame(1,marker:0),Frame(2,marker:1)],
-              events.map(\.kind) == Kind.allCases else { throw EvalFailure.invalid }
+              events.map(\.kind) == [.consent,.context,.frame,.proposed,.dispatched,.receipt,.observed,.outcome,.end] else { throw EvalFailure.invalid }
         let values: [String?] = ["approved",nil,nil,nil,nil,"accepted",nil,"moved",nil]
         for (i, e) in events.enumerated() {
             guard e.seq == i, i == 0 || e.uptime_ns >= events[i-1].uptime_ns,

@@ -22,6 +22,7 @@ enum SpeechChoice {
 }
 
 struct SettingsPage: View {
+    let model: FlightLive
     let paired: Bool
     let signedIn: Bool
     let canSignIn: Bool
@@ -136,7 +137,7 @@ struct SettingsPage: View {
             }
             FlightSection {
                 Button { evaluating = true } label: {
-                    FlightRow(title: "Synthetic evaluation", note: "Run a local grid exercise") { RowAction() }
+                    FlightRow(title: "Evaluation", note: "Live board and scripted grid") { RowAction() }
                 }.buttonStyle(RowButton()).accessibilityIdentifier("flight.eval")
             }
             SettingsPrivacy(paired: paired, signedIn: signedIn, brain: brain, forget: { go(.forget) }, signOut: signOut)
@@ -149,7 +150,7 @@ struct SettingsPage: View {
             Text("Mobile Dive \(Bundle.main.version)").font(Book.note).foregroundStyle(FlightPalette.detail)
                 .frame(maxWidth: .infinity).textSelection(.enabled)
         }
-        .sheet(isPresented: $evaluating) { EvalPage() }
+        .sheet(isPresented: $evaluating) { EvalPage(model: model) }
         .sheet(isPresented: $choosing, onDismiss: { mix = .saved }) {
             YourAIPage(brain: brain, use: use) { choosing = false }
         }

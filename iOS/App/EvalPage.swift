@@ -1,56 +1,86 @@
 import SwiftUI
 
 struct EvalPage: View {
+    @ObservedObject var model: FlightLive
+    @State private var grant: UUID?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var session = EvalSession()
     @State private var token = ""
     @State private var starting = false
-    @State private var sending = false
+    @State private var sending: UUID?
     @State private var deleting: UUID?
+
+    private var eligibility: EvalEligibility {
+        EvalEligibility(active:phase == .active && UIApplication.shared.applicationState == .active,
+                        unlocked:UIApplication.shared.isProtectedDataAvailable,
+                        idle:model.phase == .idle,requestPending:CallRequest.shared.asked != nil)
+    }
+
+    private var eligible: Bool { eligibility.allowed }
 
     private func toggle(_ on: Bool) {
         token = ""
+        grant = nil
         starting = false
-        sending = false
+        sending = nil
         deleting = nil
-        session.enable(on)
+        session.enable(on && eligible)
     }
 
     var body: some View {
-        FlightPage(title:"Synthetic evaluation",id:"eval.done",close:{ toggle(false); dismiss() }) {
+        FlightPage(title:session.live == nil ? "Evaluation" : "Recording board",id:"eval.done",close:{ toggle(false); dismiss() }) {
             Toggle("Enable for this visit",isOn:Binding(get:{ session.enabled },set:toggle))
-                .frame(minHeight:44).accessibilityIdentifier("eval.enable")
+                .frame(minHeight:44).accessibilityIdentifier("eval.enable").disabled(!eligible)
             if !session.enabled {
-                Text("Try a three-column grid inside Mobile Dive. Only the grid and its scripted move are recorded. No calls, other apps, microphone, or model training.")
+                Text("Choose an interactive board or a scripted grid. Only the exercise is recorded. No calls, other apps, microphone or training.")
             } else {
-                if let draft = session.draft {
+                if let run = session.live {
+                    board(run)
+                } else if let draft = session.draft {
                     Text("Recording the grid only").font(Book.heading).accessibilityAddTraits(.isHeader)
                     raster(draft.current)
                     Button("Move right and save") { session.finish() }.accessibilityIdentifier("eval.finish")
                     Button("Stop and discard") { session.stop() }.accessibilityIdentifier("eval.stop")
                 } else if let trace = session.reviewed {
-                    review(trace)
+                    if trace.schema == 2 {
+                        EvalBoardReview(trace:trace)
+                    } else { review(trace) }
+                    transferControls
                 } else {
                     library
                 }
                 if !session.notice.isEmpty { Text(session.notice).font(Book.note).accessibilityIdentifier("eval.notice") }
-                if !session.busy && session.draft == nil { credentials }
+                if !session.busy && session.draft == nil && session.live == nil {
+                    credentials
+                }
             }
         }
         .buttonStyle(FlightTextButton())
         .onDisappear { toggle(false) }
         .onChange(of:phase) { _,next in if next != .active { toggle(false) } }
+        .onReceive(model.$phase) { if $0 != .idle { toggle(false) } }
+        .onChange(of:CallRequest.shared.asked) { _,request in if request != nil { toggle(false) } }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in toggle(false) }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in toggle(false) }
+        .alert("Record this board?",isPresented:Binding(get:{ grant != nil },set:{ if !$0 { grant = nil } }),
+               presenting:grant) { id in
+            Button("Record board") { session.startLive(id,consented:eligible) }
+            Button("Cancel",role:.cancel) { session.startLive(id,consented:false) }
+        } message: { _ in
+            Text("Record this board’s frames, your choices, local rule suggestions and timing for evaluation only. Save on this device or discard. Leaving, locking or starting a call discards the draft.")
+        }
         .alert("Record one grid exercise?",isPresented:$starting) {
             Button("Start recording") { session.start(consented:true) }
             Button("Cancel",role:.cancel) {}
         } message: {
             Text("Save two synthetic frames, the scripted move and its result for evaluation only. Nothing leaves this device unless you review and upload it.")
         }
-        .alert("Upload this encrypted run?",isPresented:$sending) {
-            Button("Upload now") { Task { await session.send(confirmed:true) } }
+        .alert("Upload this encrypted run?",isPresented:Binding(get:{ sending != nil },set:{ if !$0 { sending = nil } }),
+               presenting:sending) { id in
+            Button("Upload now") { Task { if session.reviewed?.run == id && eligible { await session.send(confirmed:true) } } }
             Button("Cancel",role:.cancel) {}
-        } message: {
+        } message: { _ in
             Text("The receiver at dive-eval.darkfactoryinc.com keeps the encrypted copy until its owner deletes it. Only the device key can open it.")
         }
         .alert("Delete local copy?",isPresented:Binding(get:{ deleting != nil },set:{ if !$0 { deleting = nil } }),
@@ -60,7 +90,24 @@ struct EvalPage: View {
         } message: { _ in Text("This cannot be undone. Any server copy requires separate deletion by the server owner.") }
     }
 
+    private func board(_ run: EvalLive) -> some View {
+        EvalBoardPage(run:run,input:{ input in
+            session.enforce(eligibility)
+            session.perform(input,run:run.id,revision:run.frame.revision)
+        },save:{
+            session.enforce(eligibility)
+            session.finishLive(run:run.id,revision:run.frame.revision)
+        },discard:{
+            if session.live?.id == run.id { session.stop() }
+        })
+        .task(id:run.id) {
+            do { try await Task.sleep(nanoseconds:EvalLive.lifetime) } catch { return }
+            session.expire(run.id)
+        }
+    }
+
     @ViewBuilder private var library: some View {
+        Button("Start live board") { token = ""; grant = session.requestLive() }.accessibilityIdentifier("eval.live")
         Button("Start grid exercise") { token = ""; starting = true }.accessibilityIdentifier("eval.start")
         if !session.runs.isEmpty {
             FlightSection(title:"On this device",footer:"Kept until you delete them. No backup. Losing the device key prevents recovery.") {
@@ -105,12 +152,14 @@ struct EvalPage: View {
         }
         Text("The script requested one move right. The grid accepted it. The second frame confirms the marker moved one column.")
         Text("Grid v1 · \(trace.events.count) verified events · Evaluation only").font(Book.note)
+    }
+    @ViewBuilder private var transferControls: some View {
         if session.busy {
             Button("Stop upload") { session.stop() }
         } else {
             switch session.state {
             case .local:
-                Button("Upload encrypted copy") { sending = true }
+                Button("Upload encrypted copy") { sending = session.reviewed?.run }
                     .disabled(!session.hasToken).accessibilityIdentifier("eval.upload")
             case .uploaded: Text("Server seal verified. SHA-256 \(session.digest.prefix(12))…").font(Book.note)
             case .uncertain: Text("Upload status unknown. Check with the server owner before starting another run.")

@@ -11,6 +11,9 @@ import Observation
     private(set) var enabled = false
     private(set) var hasToken = false
     private(set) var draft: EvalTrace.Fixture?
+    private(set) var live: EvalLive?
+    private var pending: UUID?
+    private var available: Bool { enabled && !busy && draft == nil && live == nil && pending == nil }
     private(set) var runs: [UUID] = []
     private(set) var reviewed: EvalTrace?
     private(set) var digest = ""
@@ -31,6 +34,9 @@ import Observation
     }
     #endif
 
+    func enforce(_ eligibility: EvalEligibility) {
+        if !eligibility.allowed { enable(false) }
+    }
     func enable(_ on: Bool) {
         stop()
         enabled = on
@@ -44,21 +50,59 @@ import Observation
     }
     func stop() {
         transfer?.cancel()
+        pending = nil
+        live = nil
         draft = nil
         reviewed = nil
         digest = ""
         notice = ""
     }
+    // Every consent response, control and timeout belongs to one run.
+    // A cancelled alert cannot authorize a later visit.
+    func requestLive() -> UUID? {
+        guard available, reviewed == nil else { return nil }
+        notice = ""
+        pending = UUID()
+        return pending
+    }
+    func startLive(_ id: UUID, consented: Bool, source: String = EvalIndependence.board,
+                   policy: any EvalBoardPolicy = EvalLocalRule(),
+                   clock: @escaping () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }) {
+        guard enabled, pending == id else { return }
+        pending = nil
+        guard consented else { return }
+        do { live = try EvalLive(id:id,source:source,policy:policy,clock:clock) }
+        catch { enable(false) }
+    }
+    func perform(_ input: EvalBoard.Input, run: UUID, revision: Int) {
+        guard enabled, live?.id == run, live?.frame.revision == revision else { return }
+        do { try live?.accept(input) }
+        catch { enable(false) }
+    }
+    func finishLive(run: UUID, revision: Int) {
+        guard enabled, var current = live, current.id == run,
+              current.frame.revision == revision, current.steps > 0 else { return }
+        live = nil
+        do { save(try current.finish()) }
+        catch { enable(false) }
+    }
+    func expire(_ id: UUID) {
+        if live?.id == id { enable(false) }
+    }
+
     func start(consented: Bool) {
-        guard enabled, consented, !busy, draft == nil else { return }
+        guard available, consented else { return }
         stop()
         draft = EvalTrace.Fixture()
     }
     func finish() {
         guard enabled, var fixture = draft else { return }
         draft = nil
+        do { save(try fixture.finish()) }
+        catch { notice = "Could not finish this exercise." }
+    }
+    private func save(_ trace: EvalTrace) {
         do {
-            let trace = try fixture.finish()
             try store.store(trace,keys:vault.keys(create:true))
             runs.insert(trace.run,at:0)
             notice = "Saved on this device."
@@ -68,7 +112,7 @@ import Observation
     }
 
     func review(_ id: UUID) {
-        guard enabled, !busy, draft == nil, runs.contains(id) else { return }
+        guard available, runs.contains(id) else { return }
         stop()
         do {
             let data = try store.load(id)
@@ -78,7 +122,7 @@ import Observation
         } catch { notice = "Unable to verify this run. It cannot be uploaded." }
     }
     func delete(_ id: UUID, confirmed: Bool) {
-        guard enabled, confirmed, !busy, draft == nil, runs.contains(id) else { return }
+        guard available, confirmed, runs.contains(id) else { return }
         stop()
         do {
             try store.delete(id)
@@ -88,7 +132,7 @@ import Observation
     }
 
     func saveToken(_ value: String) {
-        guard enabled, !busy, draft == nil else { return }
+        guard available else { return }
         do {
             guard EvalUpload.validToken(value) else { throw EvalFailure.invalid }
             try vault.save(.bearer,Data(value.utf8))
@@ -97,7 +141,7 @@ import Observation
         } catch { notice = "Could not save token." }
     }
     func removeToken() {
-        guard enabled, !busy, draft == nil else { return }
+        guard available else { return }
         do {
             try vault.removeToken()
             hasToken = false
@@ -109,6 +153,7 @@ import Observation
         guard enabled, confirmed, !busy, hasToken, let trace = reviewed, state == .local,
               store.state(trace.run) == .local, !Task.isCancelled else { return }
         do {
+            try trace.validate()
             let data = try store.load(trace.run)
             guard EvalLimits.hash(data) == digest, try vault.keys(create:false).open(data,run:trace.run) == trace,
                   let raw = try vault.read(.bearer), let token = String(data:raw,encoding:.utf8),
@@ -117,7 +162,7 @@ import Observation
             try store.mark(trace.run,complete:false)
             state = .uncertain
             notice = ""
-            let task = Task { [upload] in try await upload.transfer(data,token:token) }
+            let task = Task { [upload] in try await upload.transfer(data,token:token,schema:trace.schema) }
             transfer = task
             defer { transfer = nil }
             let result = try await withTaskCancellationHandler {
@@ -130,4 +175,13 @@ import Observation
             if enabled && reviewed != nil { notice = "Upload unverified. No automatic retry." }
         }
     }
+}
+
+/// Checked at the sheet boundary and again on every live callback.
+struct EvalEligibility {
+    let active: Bool
+    let unlocked: Bool
+    let idle: Bool
+    let requestPending: Bool
+    var allowed: Bool { active && unlocked && idle && !requestPending }
 }
