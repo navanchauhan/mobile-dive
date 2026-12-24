@@ -211,3 +211,9 @@ extension EvalSession {
                   vault:vault,upload:EvalUpload { _ in throw EvalFailure.denied })
     }
 }
+
+// The disposable simulator substitutes only the Files destination.
+func saveTestEnvelope(_ bytes: Data) throws {
+    let url = URL.documentsDirectory.appendingPathComponent("test-board.dive")
+    try bytes.write(to:url,options:.withoutOverwriting)
+}

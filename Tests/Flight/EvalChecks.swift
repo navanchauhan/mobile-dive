@@ -257,6 +257,105 @@ private final class MockReceiver {
         print("PASS board human and rule paths, stale revision, unchanged/changed frames, 29 events, origin replay, tamper/wrong recipient, review, mock retry and seal, local deletion, 128-step bound")
     }
 
+    @MainActor static func exports(_ store: EvalStore) throws {
+        var items = [EvalVault.Item:Data]()
+        let vault = EvalVault(read:{ items[$0] },save:{ items[$0] = $1 },removeToken:{ check(false) })
+        let spy = MockReceiver()
+        let session = EvalSession(store:store,vault:vault,upload:spy.transport)
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let other = Curve25519.KeyAgreement.PrivateKey()
+        let mac = EvalRecipient(key:key.publicKey)
+        let wrong = EvalRecipient(key:other.publicKey)
+        rejects { try session.prepareExport(run:UUID(),code:mac.code) }
+        session.enable(true)
+        session.start(consented:true)
+        session.finish()
+        let grid = session.runs[0]
+        let original = try store.load(grid)
+        rejects { try session.prepareExport(run:grid,code:mac.code) }
+        session.review(grid)
+        let legacy = session.reviewed!
+        let before = items
+        func prepare(_ id: UUID) throws -> UUID {
+            try session.prepareExport(run:id,code:mac.code)
+            return session.exportRequest!.id
+        }
+        for invalid in ["", "unverified", mac.code+"!", "dive1-"+Data(count:32).base64EncodedString()] {
+            rejects { try session.prepareExport(run:grid,code:invalid) }
+            check(session.exportRequest == nil)
+        }
+        let denied = try prepare(grid)
+        rejects { _ = try session.export(denied,confirmedFingerprint:nil) }
+        rejects { _ = try session.export(denied,confirmedFingerprint:mac.fingerprint) }
+        let unknown = try prepare(grid)
+        rejects { _ = try session.export(unknown,confirmedFingerprint:wrong.fingerprint) }
+        let stale = try prepare(grid)
+        session.enable(false)
+        session.enable(true)
+        session.review(grid)
+        rejects { _ = try session.export(stale,confirmedFingerprint:mac.fingerprint) }
+        let first = try prepare(grid)
+        let copy = try session.export(first,confirmedFingerprint:mac.fingerprint)
+        rejects { _ = try session.export(first,confirmedFingerprint:mac.fingerprint) }
+        check(try EvalExport.open(copy,key:key) == legacy)
+        check(try store.load(grid) == original && items == before && spy.creates == 0)
+        session.stop()
+        let id = session.requestLive()!
+        session.startLive(id,consented:true)
+        session.perform(.target(11),run:id,revision:1)
+        session.perform(.follow,run:id,revision:2)
+        session.perform(.move(.down),run:id,revision:3)
+        session.finishLive(run:id,revision:4)
+        session.review(id)
+        let live = session.reviewed!
+        rejects { try session.prepareExport(run:grid,code:mac.code) }
+        let request = try prepare(id)
+        let file = try session.export(request,confirmedFingerprint:mac.fingerprint)
+        let again = try prepare(id)
+        let second = try session.export(again,confirmedFingerprint:mac.fingerprint)
+        check(file != second && EvalExport.fingerprint(file) != EvalExport.fingerprint(second))
+        check(try EvalExport.open(file,key:key) == live)
+        check(try EvalExport.open(second,key:key) == live)
+        for text in [live.run.uuidString,live.source,"target 11","advice","training_allowed","move down"] {
+            check(file.range(of:Data(text.utf8)) == nil)
+        }
+        for secret in [key.rawRepresentation,before[.keys]!,live.blobs[0].pixels] {
+            check(file.range(of:secret) == nil)
+        }
+        rejects { _ = try EvalExport.open(file,key:other) }
+        rejects { _ = try EvalExport.open(original,key:key) }
+        rejects { _ = try EvalExport.open(file.dropLast(),key:key) }
+        rejects { _ = try EvalExport.open(file + Data([1]),key:key) }
+        rejects { _ = try EvalExport.open(Data(count:EvalExport.limit+1),key:key) }
+        for offset in [0,25,66,file.count-1] {
+            var corrupt = file
+            corrupt[offset] ^= 1
+            rejects { _ = try EvalExport.open(corrupt,key:key) }
+        }
+        let url = store.root.appendingPathComponent("synthetic.dive")
+        try file.write(to:url)
+        defer { try? FileManager.default.removeItem(at:url) }
+        rejects { try EvalReplay.replay(url,key:key,verify:{ _ in false },display:{ _ in check(false); return nil }) }
+        var pages = [String]()
+        try EvalReplay.replay(url,key:key,verify:{ $0 == EvalExport.fingerprint(file) }) { page in
+            pages.append(page)
+            return pages.count == 2 ? "p" : "n"
+        }
+        check(pages.count == 6 && pages[0] == pages[2] && pages[0].contains("target D3"))
+        check(pages[3].contains("follow") && pages[4].contains("move down"))
+        check(pages[5].contains("2    .   o") && pages[5].contains("[.]") && pages[5].contains("changed"))
+        let replaced = try prepare(id)
+        let path = store.root.appendingPathComponent(id.uuidString+".sealed")
+        try original.write(to:path,options:.atomic)
+        rejects { _ = try session.export(replaced,confirmedFingerprint:mac.fingerprint) }
+        check(items == before && spy.creates == 0)
+        session.delete(id,confirmed:true)
+        session.review(grid)
+        check(session.reviewed == legacy)
+        session.delete(grid,confirmed:true)
+        print("PASS Mac export review, single consent, cancellation, wrong recipient/key, tamper, bounded encrypted-only v1/v2, offline replay, unchanged vault and zero receiver traffic")
+    }
+
     @MainActor static func main() async throws {
         let store = EvalStore(root:URL(fileURLWithPath:CommandLine.arguments[1]).appendingPathComponent("sealed"))
         var fixture = EvalTrace.Fixture()
@@ -313,6 +412,7 @@ private final class MockReceiver {
         rejects { _ = try store.load(interrupted) }
         next.delete(interrupted,confirmed:true); check(try store.list().isEmpty)
         print("PASS off and denied, RAM discard, grid run, verified offline review, missing token, confirmation, cancel/restart, no replay, full spool and manual delete")
+        try exports(store)
         try await live(store)
         try await transport()
     }

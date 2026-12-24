@@ -112,7 +112,7 @@ struct EvalBoardReview: View {
                     .accessibilityIdentifier("live.outcome")
             }
             Text("Local rule at \(elapsed(advice)) · \(advice.result ?? "none")").font(Book.label)
-            Text("Evaluation only. Only this device can replay the encrypted board, even after upload.").font(Book.note)
+            Text("Evaluation only. A receiver upload stays device-only. Mac replay requires a separate encrypted export.").font(Book.note)
         }
     }
 }

@@ -30,7 +30,7 @@ echo "Flight UI logs and screenshots in $d"
 # account client, WebRTC, developer services or the native input library.
 mkdir "$d/App" "$d/Checks"
 cp Tests/Flight/Check.swift "$d/Checks/"
-cp iOS/App/{App,TaskPage,TaskMemory,Channel,LaunchName,Brain,RouterSetup,RouterModels,YourAIPage,AdvancedPage,RouterPage,TapReceipt,LiveView,Page,EvalTrace,EvalLive,EvalBoardPage,EvalStorage,EvalUpload,EvalSession,EvalPage,SettingsPage,HelpPage,BetterVoice,ActionSpeed,StartAction,FlightGuide,FlightOpening,FlightFault,FaultView,FlightSupport,FlightStyle,OwnerAsk,ScreenPose,StartGate}.swift Tests/Flight/LiveDouble.swift "$d/App/"
+cp iOS/App/{App,TaskPage,TaskMemory,Channel,LaunchName,Brain,RouterSetup,RouterModels,YourAIPage,AdvancedPage,RouterPage,TapReceipt,LiveView,Page,EvalTrace,EvalLive,EvalExport,EvalExportPage,EvalBoardPage,EvalStorage,EvalUpload,EvalSession,EvalPage,SettingsPage,HelpPage,BetterVoice,ActionSpeed,StartAction,FlightGuide,FlightOpening,FlightFault,FaultView,FlightSupport,FlightStyle,OwnerAsk,ScreenPose,StartGate}.swift Tests/Flight/LiveDouble.swift "$d/App/"
 cp iOS/App/{CallControl.swift,TypingLayout.swift,KeyboardLayouts.json,Voice*.swift,*.metal} "$d/App/"
 sed -n '/^enum SoloPhase /p' iOS/App/Consent.swift > "$d/App/Phase.swift"
 grep -q 'enum SoloPhase' "$d/App/Phase.swift"
@@ -43,7 +43,16 @@ a=s.rindex('\n',0,s.index('enum PairStore'))+1
 b=s.index('@MainActor final class FlightModel')
 (p/'App/Model.swift').write_text(s[:a]+pathlib.Path('Tests/Flight/Services.swift').read_text()+'\n'+s[b:])
 PY
+if [[ "$mode" == tests && "${FLIGHT_EVAL_MAC:-0}" == 1 ]]; then
+    swiftc -parse-as-library iOS/App/Eval{Trace,Live,Export}.swift Tools/EvalReplay.swift Tests/Flight/ExportBridge.swift -o "$d/bridge"
+fi
 cd "$d"
+if [[ -x ./bridge ]]; then
+    ./bridge >bridge.log 2>&1 &
+    bridge=$!
+    for _ in {1..100}; do [[ -s Checks/Recipient.txt ]] && break; sleep 0.1; done
+    test -s Checks/Recipient.txt
+fi
 cat >project.yml <<'YAML'
 name: FlightTests
 options:
@@ -114,6 +123,7 @@ sys.exit("FLIGHT_SIM_ID must identify a booted iOS 27 iPhone simulator")' "$sim"
 else
     sim=$(xcrun simctl create 'Flight isolated touch check' "${FLIGHT_SIM_DEVICE:-com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro}" "${FLIGHT_SIM_RUNTIME:-com.apple.CoreSimulator.SimRuntime.iOS-27-2}")
     cleanupFlightSim(){
+        if [[ -n "${bridge:-}" ]]; then kill "$bridge" 2>/dev/null || true; fi
         xcrun simctl shutdown "$sim" >/dev/null 2>&1 || true
         xcrun simctl delete "$sim" || true
     }
@@ -161,6 +171,15 @@ xcodebuild -scheme FlightTests -project FlightTests.xcodeproj -configuration Deb
     grep -E 'error:|TEST FAILED|Failing tests|failed:|^Test Case' test.log |tail -9|cut -c1-188 || true
     xcrun simctl io "$sim" screenshot "$d/fail.png" >/dev/null 2>&1 || true
 }
+if [[ -n "${bridge:-}" && "$result_code" == 0 ]]; then
+    # Collect just the encrypted test document from this disposable app.
+    container=$(xcrun simctl get_app_container "$sim" local.divelab.uitest.flight data)
+    cp "$container/Documents/test-board.dive" delivered.tmp
+    mv delivered.tmp delivered.dive
+    wait "$bridge"
+    unset bridge
+    cat bridge.log
+fi
 result=$(ls -td "$d"/Derived/Logs/Test/*.xcresult | head -1)
 xcrun xcresulttool export attachments --path "$result" --output-path "$d/att" >"$d/export.log"
 python3 - <<'PY'

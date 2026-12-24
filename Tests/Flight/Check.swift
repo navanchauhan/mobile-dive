@@ -129,6 +129,27 @@ import XCTest
         button(app,"live.previous").tap()
         XCTAssertTrue(app.staticTexts["live.outcome"].firstMatch.label.contains("move right"))
         capture(app,"live-replay")
+        if let url = Bundle(for:UI.self).url(forResource:"Recipient",withExtension:"txt") {
+            guard let lines = try? String(contentsOf:url,encoding:.utf8).components(separatedBy:"\n"),
+                  lines.count == 2 else { return XCTFail("Missing test recipient") }
+            button(app,"eval.export").tap()
+            let code = app.textFields["export.code"].firstMatch
+            XCTAssertTrue(code.waitForExistence(timeout:6))
+            XCTAssertFalse(app.buttons["export.save"].exists)
+            code.tap()
+            code.typeText(lines[0]+"\n")
+            let fingerprint = app.staticTexts["export.fingerprint"].firstMatch
+            XCTAssertTrue(fingerprint.waitForExistence(timeout:8))
+            XCTAssertEqual(fingerprint.label,lines[1])
+            XCTAssertFalse(app.buttons["export.save"].exists)
+            button(app,"export.confirm").tap()
+            XCTAssertTrue(app.staticTexts["export.digest"].firstMatch.waitForExistence(timeout:6))
+            button(app,"export.save").tap()
+            visible(app,"Encrypted copy saved.")
+            XCTAssertFalse(app.buttons["export.save"].exists)
+            capture(app,"encrypted-copy")
+            button(app,"export.back").tap()
+        }
         button(app,"eval.back").tap()
         button(app,"eval.delete").tap()
         button(app,"Delete").tap()

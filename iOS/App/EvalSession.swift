@@ -13,6 +13,7 @@ import Observation
     private(set) var draft: EvalTrace.Fixture?
     private(set) var live: EvalLive?
     private var pending: UUID?
+    private(set) var exportRequest: EvalExportRequest?
     private var available: Bool { enabled && !busy && draft == nil && live == nil && pending == nil }
     private(set) var runs: [UUID] = []
     private(set) var reviewed: EvalTrace?
@@ -50,6 +51,7 @@ import Observation
     }
     func stop() {
         transfer?.cancel()
+        cancelExport()
         pending = nil
         live = nil
         draft = nil
@@ -149,8 +151,30 @@ import Observation
         } catch { notice = "Could not remove token." }
     }
 
+    func cancelExport() { exportRequest = nil }
+
+    func prepareExport(run: UUID, code: String) throws {
+        cancelExport()
+        guard available, let trace = reviewed, trace.run == run else { throw EvalFailure.denied }
+        try trace.validate()
+        exportRequest = .init(run:run,digest:digest,recipient:try EvalRecipient(code:code))
+    }
+
+    // Consume the exact grant even on refusal. Re-open local ciphertext so
+    // neither a stale review nor a replaced file can authorize another trace.
+    func export(_ id: UUID, confirmedFingerprint: String?) throws -> Data {
+        guard let grant = exportRequest, grant.id == id else { throw EvalFailure.denied }
+        cancelExport()
+        guard available, let trace = reviewed, trace.run == grant.run, digest == grant.digest,
+              confirmedFingerprint == grant.recipient.fingerprint else { throw EvalFailure.denied }
+        let local = try store.load(grant.run)
+        guard EvalLimits.hash(local) == grant.digest,
+              try vault.keys(create:false).open(local,run:grant.run) == trace else { throw EvalFailure.invalid }
+        return try EvalExport.seal(trace,for:grant.recipient)
+    }
+
     func send(confirmed: Bool) async {
-        guard enabled, confirmed, !busy, hasToken, let trace = reviewed, state == .local,
+        guard enabled, confirmed, !busy, exportRequest == nil, hasToken, let trace = reviewed, state == .local,
               store.state(trace.run) == .local, !Task.isCancelled else { return }
         do {
             try trace.validate()

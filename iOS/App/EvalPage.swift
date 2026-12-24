@@ -7,6 +7,7 @@ struct EvalPage: View {
     @Environment(\.scenePhase) private var phase
     @State private var session = EvalSession()
     @State private var token = ""
+    @State private var exporting = false
     @State private var starting = false
     @State private var sending: UUID?
     @State private var deleting: UUID?
@@ -22,6 +23,7 @@ struct EvalPage: View {
     private func toggle(_ on: Bool) {
         token = ""
         grant = nil
+        exporting = false
         starting = false
         sending = nil
         deleting = nil
@@ -35,7 +37,9 @@ struct EvalPage: View {
             if !session.enabled {
                 Text("Choose an interactive board or a scripted grid. Only the exercise is recorded. No calls, other apps, microphone or training.")
             } else {
-                if let run = session.live {
+                if exporting, let trace = session.reviewed {
+                    EvalExportPage(session:session,trace:trace,eligible:{ eligible },close:{ exporting = false })
+                } else if let run = session.live {
                     board(run)
                 } else if let draft = session.draft {
                     Text("Recording the grid only").font(Book.heading).accessibilityAddTraits(.isHeader)
@@ -51,7 +55,7 @@ struct EvalPage: View {
                     library
                 }
                 if !session.notice.isEmpty { Text(session.notice).font(Book.note).accessibilityIdentifier("eval.notice") }
-                if !session.busy && session.draft == nil && session.live == nil {
+                if !exporting && !session.busy && session.draft == nil && session.live == nil {
                     credentials
                 }
             }
@@ -164,6 +168,8 @@ struct EvalPage: View {
             case .uploaded: Text("Server seal verified. SHA-256 \(session.digest.prefix(12))…").font(Book.note)
             case .uncertain: Text("Upload status unknown. Check with the server owner before starting another run.")
             }
+            Button("Export to Mac") { token = ""; exporting = true }
+                .accessibilityIdentifier("eval.export")
             Button("Back to runs") { token = ""; session.stop() }.accessibilityIdentifier("eval.back")
         }
     }
