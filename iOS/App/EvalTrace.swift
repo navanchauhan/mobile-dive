@@ -187,16 +187,19 @@ struct EvalKeys {
                                      info:Self.info,authenticatedBy:author)
         let bytes = try JSONEncoder().encode(trace)
         let archive = try sender.encapsulatedKey + sender.seal(bytes)
-        guard archive.count <= EvalLimits.session else { throw EvalFailure.full }
+        if trace.schema != EvalSkydive.schema {
+            guard archive.count <= EvalLimits.session else { throw EvalFailure.full }
+        }
         return archive
     }
     func open(_ archive: Data, run: UUID) throws -> EvalTrace {
-        guard (49...EvalLimits.session).contains(archive.count) else { throw EvalFailure.invalid }
+        guard archive.count >= 49 else { throw EvalFailure.invalid }
         var reader = try HPKE.Recipient(privateKey:recipient,ciphersuite:Self.suite,info:Self.info,
             encapsulatedKey:Data(archive.prefix(32)),authenticatedBy:author.publicKey)
         let bytes = try reader.open(Data(archive.dropFirst(32)))
         let trace = try JSONDecoder().decode(EvalTrace.self,from:bytes)
-        guard trace.run == run else { throw EvalFailure.invalid }
+        guard trace.run == run,
+              trace.schema == EvalSkydive.schema || archive.count <= EvalLimits.session else { throw EvalFailure.invalid }
         try trace.validate()
         return trace
     }

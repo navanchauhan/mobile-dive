@@ -75,7 +75,9 @@ struct EvalUpload {
     /// and seal never retry. Only a byte-identical PUT can be retried.
     func transfer(_ bytes: Data, token: String, schema: Int = 1, source: String? = nil,
                   purpose: String? = nil, trainingAllowed: Bool? = nil) async throws -> String {
-        guard Self.available, (1...3).contains(schema), Self.validToken(token), (1...EvalLimits.session).contains(bytes.count) else { throw EvalFailure.denied }
+        let unlimited = schema == EvalSkydive.schema
+        guard Self.available, (1...3).contains(schema), Self.validToken(token),
+              bytes.count >= 1, unlimited || bytes.count <= EvalLimits.session else { throw EvalFailure.denied }
         func request(_ suffix: String, _ data: Data, put: Bool = false) throws -> URLRequest {
             guard let url = URL(string:Self.root+suffix), Self.allowed(url) else { throw EvalFailure.invalid }
             var r = URLRequest(url:url)
@@ -105,8 +107,15 @@ struct EvalUpload {
             if let value = limits[name], !(value is Int) { throw EvalFailure.invalid }
         }
         let chunk = min(EvalLimits.chunk, limits["max_chunk_bytes"] as? Int ?? EvalLimits.chunk)
-        let cap = min(EvalLimits.session, limits["max_session_bytes"] as? Int ?? EvalLimits.session)
-        guard chunk > 0, bytes.count <= cap, (bytes.count-1)/chunk < 128 else { throw EvalFailure.full }
+        guard chunk > 0 else { throw EvalFailure.full }
+        if unlimited {
+            if let serverCap = limits["max_session_bytes"] as? Int, serverCap > 0 {
+                guard bytes.count <= serverCap else { throw EvalFailure.full }
+            }
+        } else {
+            let cap = min(EvalLimits.session, limits["max_session_bytes"] as? Int ?? EvalLimits.session)
+            guard bytes.count <= cap, (bytes.count-1)/chunk < 128 else { throw EvalFailure.full }
+        }
         for (index,start) in stride(from:0,to:bytes.count,by:chunk).enumerated() {
             let part = bytes.subdata(in:start..<min(start+chunk,bytes.count))
             let r = try request("/\(id)/chunks/\(index)",part,put:true)

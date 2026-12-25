@@ -614,10 +614,10 @@ private final class MockReceiver {
         session.delete(trace.run, confirmed: true)
         check(try store.list().isEmpty)
 
-        // Reaching a limit closes the recording. It never costs the whole session.
+        // Long sessions and high event counts have no size/time/event cap; UTF-8 payloads still truncate cleanly.
         let full = CGRect(x: 0, y: 0, width: 1, height: 1)
         var now: UInt64 = 1
-        func limited(_ fill: (SkydiveRecorder) -> Void) async -> EvalTrace? {
+        func sessionRun(_ fill: (SkydiveRecorder) -> Void) async -> EvalTrace? {
             let r = SkydiveRecorder { now += 1; return now }
             r.arm(consented: true, includeAudio: false)
             check(r.begin(width: 1068, height: 1536, pad: true, folds: false, deviceName: "iPad"))
@@ -625,18 +625,18 @@ private final class MockReceiver {
             fill(r)
             return await r.finish(reason: "stopped")
         }
-        let long = await limited { r in
-            now += EvalSkydive.lifetimeNs + 1
+        let long = await sessionRun { r in
+            now += 7_200_000_000_000 // 2 hours
             r.recordFrame(img2, area: full, capturedAt: 2, reason: "sent", force: true)
-            r.record(kind: "user_text", payload: "late")
+            r.record(kind: "user_text", payload: "still recording")
         }
-        check(long?.blobs.count == 1 && long?.events.last?.result == "stopped_budget_reached")
-        let busy = await limited { r in
-            for _ in 0..<EvalSkydive.maxEvents { r.record(kind: "view") }
+        check(long?.blobs.count == 2 && long?.events.last?.result == "stopped")
+        let busy = await sessionRun { r in
+            for _ in 0..<5_000 { r.record(kind: "view") }
             r.recordFrame(img2, area: full, capturedAt: 2, reason: "sent", force: true)
         }
-        check(busy?.blobs.count == 1 && busy?.events.count == EvalSkydive.maxEvents)
-        let wide = await limited { $0.record(kind: "user_text", payload: "a" + String(repeating: "\u{754C}", count: 9_000)) }
+        check(busy?.blobs.count == 2 && (busy?.events.count ?? 0) > 5_000)
+        let wide = await sessionRun { $0.record(kind: "user_text", payload: "a" + String(repeating: "\u{754C}", count: 9_000)) }
         let kept = wide?.events.first { $0.kind == .user_text }?.payload ?? ""
         check(kept.hasPrefix("a\u{754C}") && (16_000...EvalSkydive.maxPayloadBytes).contains(kept.utf8.count) && !kept.contains("\u{FFFD}"))
 

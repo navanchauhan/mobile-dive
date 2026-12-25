@@ -10,18 +10,18 @@ enum EvalSkydive {
     static let purpose = "finetune"
     static let geometry = "jpeg_rgb_srgb"
     static let objective = "skydive_live_session"
-    static let maxFrames = 600
-    static let maxEvents = 4096
-    static let maxAudioBytes = 12 * 1024 * 1024
-    static let maxRawBytes = 28 * 1024 * 1024
-    static let maxFrameBytes = 2 * 1024 * 1024
+    static let maxFrames = Int.max
+    static let maxEvents = Int.max
+    static let maxAudioBytes = Int.max / 2
+    static let maxRawBytes = Int.max / 2
+    static let maxFrameBytes = 16 * 1024 * 1024
     static let maxPayloadBytes = 16_384
     static let maxFrameEdge = 1024
     static let jpegQuality: CGFloat = 0.72
-    static let minPassiveIntervalNs: UInt64 = 350_000_000
+    static let minPassiveIntervalNs: UInt64 = 1_500_000_000
     static let audioAnchorIntervalNs: UInt64 = 2_000_000_000
     static let audioGapThresholdNs: UInt64 = 150_000_000
-    static let lifetimeNs: UInt64 = 3_600_000_000_000 // 60 minutes hard cap
+    static let lifetimeNs: UInt64 = UInt64.max / 2
     static let audioSampleRate = 16_000
 
     /// Minimal JPEG SOI/EOI check plus size bound.
@@ -107,14 +107,12 @@ extension EvalTrace {
               clock == "uptime_ns", geometry == EvalSkydive.geometry,
               objective == EvalSkydive.objective,
               width > 0, height > 0,
-              (1...EvalSkydive.maxFrames).contains(blobs.count),
-              (4...EvalSkydive.maxEvents).contains(events.count)
+              !blobs.isEmpty,
+              events.count >= 4
         else { throw EvalFailure.invalid }
 
-        var rawBytes = 0
         if let audio = audio_pcm16_16k {
-            guard audio.count <= EvalSkydive.maxAudioBytes, audio.count % 2 == 0 else { throw EvalFailure.invalid }
-            rawBytes += audio.count
+            guard audio.count % 2 == 0 else { throw EvalFailure.invalid }
         }
         for (idx, frame) in blobs.enumerated() {
             guard frame.revision == idx + 1,
@@ -126,8 +124,6 @@ extension EvalTrace {
                 guard area.count == 4, area.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }),
                       area[2] > 0, area[3] > 0 else { throw EvalFailure.invalid }
             }
-            rawBytes += frame.pixels.count
-            guard rawBytes <= EvalSkydive.maxRawBytes else { throw EvalFailure.full }
         }
 
         guard events.first?.kind == .consent, events.first?.result == "approved",
@@ -507,17 +503,11 @@ enum SkydiveRecordingPrefs {
     /// When `force` is true (e.g. pre_action flush or after_action), bypasses passive rate
     /// limiting while still deduplicating identical `capturedAt` timestamps.
     func recordFrame(_ image: CGImage, area: CGRect, capturedAt: Double, reason: String, force: Bool = false) {
-        guard active, !budgetHit, frameCount < EvalSkydive.maxFrames else { return }
+        guard active else { return }
         let t = clock()
         if frameCount > 0 {
             if capturedAt == lastCapturedAt { return }
             if !force, t >= lastFrameUptimeNs, t - lastFrameUptimeNs < EvalSkydive.minPassiveIntervalNs { return }
-        }
-        let currentBytes = frameBuffer.bytes
-        let frameBudget = EvalSkydive.maxRawBytes - (audioEnabledForRun ? EvalSkydive.maxAudioBytes : 0)
-        guard currentBytes < frameBudget else {
-            budgetHit = true
-            return
         }
 
         let rev = frameCount + 1
@@ -528,11 +518,7 @@ enum SkydiveRecordingPrefs {
             "src_w": image.width,
             "src_h": image.height
         ])
-        // A picture without its event would make the whole trace invalid.
-        guard let seq = append(rev == 1 ? .frame : .observed, revision: rev, payload: payload) else {
-            budgetHit = true
-            return
-        }
+        guard let seq = append(rev == 1 ? .frame : .observed, revision: rev, payload: payload) else { return }
         lastFrameSeq = seq
         frameCount = rev
         lastFrameUptimeNs = t
@@ -635,9 +621,7 @@ enum SkydiveRecordingPrefs {
         let audioResult = audioBuffer.stop()
         let finalReason = budgetHit ? "\(reason)_budget_reached" : reason
         var capturedEvents = events
-        // A call can outlast the limit. Close the trace at the limit so it stays valid.
-        let endTime = max(events.last?.uptime_ns ?? startUptimeNs,
-                          min(nextTimestamp(), startUptimeNs + EvalSkydive.lifetimeNs))
+        let endTime = max(events.last?.uptime_ns ?? startUptimeNs, nextTimestamp())
         let audioData: Data? = (audioEnabledForRun && !audioResult.data.isEmpty) ? audioResult.data : nil
         if let audioData, let firstNs = audioResult.firstUptimeNs {
             let chunkSize = 120
@@ -720,15 +704,7 @@ enum SkydiveRecordingPrefs {
                                      action: e.action, result: e.result, payload: e.payload))
         }
 
-        // Fit audio inside remaining raw byte budget if needed.
-        let frameBytes = frames.reduce(0) { $0 + $1.pixels.count }
-        let boundedAudio: Data?
-        if let audioData {
-            let maxAudio = max(0, (EvalSkydive.maxRawBytes - frameBytes) & ~1)
-            boundedAudio = maxAudio > 0 ? Data(audioData.prefix(min(audioData.count, maxAudio))) : nil
-        } else {
-            boundedAudio = nil
-        }
+        let boundedAudio: Data? = audioData
 
         let trace = EvalTrace(
             schema: EvalSkydive.schema,

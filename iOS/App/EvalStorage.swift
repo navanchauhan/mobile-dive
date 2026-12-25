@@ -65,15 +65,22 @@ struct EvalStore {
             .compactMap { UUID(uuidString:$0.deletingPathExtension().lastPathComponent) }
             .sorted { $0.uuidString < $1.uuidString }
     }
-    private func size(_ file: URL) throws -> Int {
+    private func size(_ file: URL, unlimited: Bool = false) throws -> Int {
         let values = try file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true,
-              let count = values.fileSize, (1...EvalLimits.session).contains(count) else { throw EvalFailure.invalid }
+              let count = values.fileSize, count >= 1,
+              unlimited || count <= EvalLimits.session else { throw EvalFailure.invalid }
         return count
     }
     func load(_ id: UUID) throws -> Data {
         let file = path(id)
-        let count = try size(file)
+        let unlimited = fm.fileExists(atPath: path(id, "unlimited").path)
+        let count = try size(file, unlimited: unlimited)
+        if unlimited {
+            let bytes = try Data(contentsOf: file)
+            guard bytes.count == count else { throw EvalFailure.invalid }
+            return bytes
+        }
         let reader = try FileHandle(forReadingFrom:file)
         defer { try? reader.close() }
         guard let bytes = try reader.read(upToCount:EvalLimits.session+1),bytes.count == count else {
@@ -104,9 +111,19 @@ struct EvalStore {
     }
     func store(_ run: EvalTrace, keys: EvalKeys) throws {
         let sealed = try keys.seal(run)
+        if run.schema == EvalSkydive.schema {
+            try insert(sealed, at: path(run.run))
+            if !fm.fileExists(atPath: path(run.run, "unlimited").path) {
+                try insert(Data([1]), at: path(run.run, "unlimited"))
+            }
+            return
+        }
         let runs = try list()
         guard runs.count < EvalLimits.runs,
-              try runs.reduce(0,{try $0 + size(path($1))}) <= EvalLimits.session - sealed.count
+              try runs.reduce(0, {
+                  let u = fm.fileExists(atPath: path($1, "unlimited").path)
+                  return try $0 + (u ? 0 : size(path($1)))
+              }) <= EvalLimits.session - sealed.count
         else { throw EvalFailure.full }
         try insert(sealed,at:path(run.run))
     }
@@ -122,7 +139,7 @@ struct EvalStore {
     }
     func delete(_ id: UUID) throws {
         try fm.removeItem(at:path(id))
-        for name in ["started","sent"] where fm.fileExists(atPath:path(id,name).path) {
+        for name in ["started","sent","unlimited"] where fm.fileExists(atPath:path(id,name).path) {
             try fm.removeItem(at:path(id,name))
         }
     }

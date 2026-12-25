@@ -42,7 +42,7 @@ import Security
         }
         if args.count == 3 && args[0] == "unpack" {
             let inputURL = URL(fileURLWithPath: args[1])
-            if let head = try? EvalReplay.read(inputURL), head.first == UInt8(ascii: "{") {
+            if let head = try? EvalReplay.read(inputURL, unlimited: true), head.first == UInt8(ascii: "{") {
                 do {
                     let count = try EvalReplay.unpackJSON(inputURL, to: URL(fileURLWithPath: args[2]))
                     print("Unpacked \(count) frames, trace.json and trajectory.jsonl to \(args[2])")

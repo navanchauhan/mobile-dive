@@ -55,16 +55,22 @@ enum EvalReplay {
         }
     }
 
-    static func read(_ url: URL) throws -> Data {
+    static func read(_ url: URL, unlimited: Bool = false) throws -> Data {
         let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { throw EvalFailure.unavailable }
         let file = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
         defer { try? file.close() }
         var info = stat()
         guard fstat(fd,&info) == 0, info.st_mode & S_IFMT == S_IFREG,
-              (1...EvalExport.limit).contains(Int(info.st_size)),
-              let data = try file.read(upToCount:EvalExport.limit+1),
-              data.count == info.st_size else { throw EvalFailure.invalid }
+              info.st_size >= 1,
+              unlimited || Int(info.st_size) <= EvalExport.limit else { throw EvalFailure.invalid }
+        let data: Data?
+        if unlimited {
+            data = try file.readToEnd()
+        } else {
+            data = try file.read(upToCount:EvalExport.limit+1)
+        }
+        guard let data, data.count == info.st_size else { throw EvalFailure.invalid }
         return data
     }
 
@@ -86,10 +92,10 @@ enum EvalReplay {
     }
 
     /// Unpacks a plain JSON trace file (downloaded from the server or exported via Export JSON)
-    /// with no Keychain or recipient key required.
+    /// with no Keychain, size limit, or recipient key required.
     @discardableResult
     static func unpackJSON(_ url: URL, to outDir: URL) throws -> Int {
-        let file = try read(url)
+        let file = try read(url, unlimited: true)
         let trace = try EvalExport.openJSON(file)
         return try unpackTrace(trace, to: outDir)
     }

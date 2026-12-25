@@ -35,12 +35,14 @@ enum EvalExport {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys,.withoutEscapingSlashes]
         let bytes = try encoder.encode(trace)
-        guard bytes.count <= limit else { throw EvalFailure.full }
+        if trace.schema != EvalSkydive.schema {
+            guard bytes.count <= limit else { throw EvalFailure.full }
+        }
         return bytes
     }
 
     static func openJSON(_ data: Data) throws -> EvalTrace {
-        guard (2...limit).contains(data.count) else { throw EvalFailure.invalid }
+        guard data.count >= 2 else { throw EvalFailure.invalid }
         let trace = try JSONDecoder().decode(EvalTrace.self,from:data)
         try trace.validate()
         return trace
