@@ -6,6 +6,7 @@ struct EvalPage: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var session = EvalSession()
+    @State private var showExercises = false
     @State private var token = ""
     @State private var exporting = false
     @State private var starting = false
@@ -21,7 +22,19 @@ struct EvalPage: View {
 
     private var eligible: Bool { eligibility.allowed }
 
-    private func toggle(_ on: Bool) {
+    private func toggleExercises(_ on: Bool) {
+        token = ""
+        grant = nil
+        starting = false
+        showExercises = on && eligible
+        if !showExercises {
+            if session.live != nil || session.draft != nil { session.stop() }
+        } else if !session.enabled {
+            session.enable(eligible)
+        }
+    }
+
+    private func closeSession() {
         token = ""
         grant = nil
         exporting = false
@@ -29,50 +42,51 @@ struct EvalPage: View {
         armingSkydive = false
         sending = nil
         deleting = nil
-        session.enable(on && eligible)
+        showExercises = false
+        session.enable(false)
     }
 
     var body: some View {
-        FlightPage(title:session.live == nil ? "Evaluation" : "Recording board",id:"eval.done",close:{ toggle(false); dismiss() }) {
-            Toggle("Enable for this visit",isOn:Binding(get:{ session.enabled },set:toggle))
-                .frame(minHeight:44).accessibilityIdentifier("eval.enable").disabled(!eligible)
-            if !session.enabled {
-                Text("Enable to arm live Skydive session recording for Gemma fine-tuning, run the interactive board or scripted grid, and review or export saved runs.")
+        FlightPage(title:session.live == nil ? "Evaluation" : "Recording board",id:"eval.done",close:{ closeSession(); dismiss() }) {
+            if !eligible {
+                Text("Finish any active call and unlock this device to manage recordings.")
+            } else if exporting, let trace = session.reviewed {
+                EvalExportPage(session:session,trace:trace,eligible:{ eligible },close:{ exporting = false })
+            } else if let run = session.live {
+                board(run)
+            } else if let draft = session.draft {
+                Text("Recording the grid only").font(Book.heading).accessibilityAddTraits(.isHeader)
+                raster(draft.current)
+                Button("Move right and save") { session.finish() }.accessibilityIdentifier("eval.finish")
+                Button("Stop and discard") { session.stop() }.accessibilityIdentifier("eval.stop")
+            } else if let trace = session.reviewed {
+                if trace.schema == 3 {
+                    EvalSkydiveReview(trace:trace)
+                } else if trace.schema == 2 {
+                    EvalBoardReview(trace:trace)
+                } else { review(trace) }
+                transferControls
             } else {
-                if exporting, let trace = session.reviewed {
-                    EvalExportPage(session:session,trace:trace,eligible:{ eligible },close:{ exporting = false })
-                } else if let run = session.live {
-                    board(run)
-                } else if let draft = session.draft {
-                    Text("Recording the grid only").font(Book.heading).accessibilityAddTraits(.isHeader)
-                    raster(draft.current)
-                    Button("Move right and save") { session.finish() }.accessibilityIdentifier("eval.finish")
-                    Button("Stop and discard") { session.stop() }.accessibilityIdentifier("eval.stop")
-                } else if let trace = session.reviewed {
-                    if trace.schema == 3 {
-                        EvalSkydiveReview(trace:trace)
-                    } else if trace.schema == 2 {
-                        EvalBoardReview(trace:trace)
-                    } else { review(trace) }
-                    transferControls
-                } else {
-                    library
-                }
-                if !session.notice.isEmpty { Text(session.notice).font(Book.note).accessibilityIdentifier("eval.notice") }
-                #if !DIVE_PUBLIC
-                if !exporting && !session.busy && session.draft == nil && session.live == nil {
-                    credentials
-                }
-                #endif
+                library
             }
+            if !session.notice.isEmpty { Text(session.notice).font(Book.note).accessibilityIdentifier("eval.notice") }
+            if !model.lastRecordingNotice.isEmpty && session.reviewed == nil && session.live == nil && session.draft == nil {
+                Text(model.lastRecordingNotice).font(Book.note).accessibilityIdentifier("eval.recording.notice")
+            }
+            #if !DIVE_PUBLIC
+            if eligible && !exporting && !session.busy && session.draft == nil && session.live == nil {
+                credentials
+            }
+            #endif
         }
         .buttonStyle(FlightTextButton())
-        .onDisappear { toggle(false) }
-        .onChange(of:phase) { _,next in if next != .active { toggle(false) } }
-        .onReceive(model.$phase) { if $0 != .idle { toggle(false) } }
-        .onChange(of:CallRequest.shared.asked) { _,request in if request != nil { toggle(false) } }
-        .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in toggle(false) }
-        .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in toggle(false) }
+        .onAppear { session.enable(eligible) }
+        .onDisappear { closeSession() }
+        .onChange(of:phase) { _,next in if next != .active { closeSession() } else { session.enable(eligible) } }
+        .onReceive(model.$phase) { if $0 != .idle { closeSession() } }
+        .onChange(of:CallRequest.shared.asked) { _,request in if request != nil { closeSession() } }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in closeSession() }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in closeSession() }
         .alert("Record this board?",isPresented:Binding(get:{ grant != nil },set:{ if !$0 { grant = nil } }),
                presenting:grant) { id in
             Button("Record board") { session.startLive(id,consented:eligible) }
@@ -80,11 +94,13 @@ struct EvalPage: View {
         } message: { _ in
             Text("Record this board’s frames, your choices, local rule suggestions and timing for evaluation only. Save on this device or discard. Leaving, locking or starting a call discards the draft.")
         }
-        .alert("Record next Skydive session?",isPresented:$armingSkydive) {
-            Button("Arm recording") { model.armRecording(consented:true,includeAudio:model.recordingAudio) }
+        .alert("Enable automatic Skydive recording?",isPresented:$armingSkydive) {
+            Button("Arm recording") {
+                model.armRecording(consented:true,includeAudio:model.recordingAudio,autoUpload:model.recordingAutoUpload)
+            }
             Button("Cancel",role:.cancel) {}
         } message: {
-            Text("Saves pictures of your entire screen, including notifications, typed text, Skydive’s actions and replies, and microphone audio if it’s on. Recordings are meant for training another AI model, Gemma. They stay on this device until you export one. Don’t open passwords, banking or private messages, and don’t record anyone who hasn’t agreed. Turns off after one call.")
+            Text("Automatically records screen pictures (including notifications), typed text, Skydive’s actions and replies, and microphone audio if it’s on, for Gemma fine-tuning. Stays on for future Skydive calls until you turn it off, and auto-uploads JSON if a receiver token is saved. Don’t open passwords, banking or private messages while recording.")
         }
         .alert("Record one grid exercise?",isPresented:$starting) {
             Button("Start recording") { session.start(consented:true) }
@@ -129,27 +145,45 @@ struct EvalPage: View {
 
     @ViewBuilder private var library: some View {
         FlightSection(title:"Live Skydive sessions",
-                      footer:"Off by default. Recording disarms automatically after one call. Saved runs are encrypted on this device and can be exported to Mac and unpacked for Gemma fine-tuning.") {
+                      footer:"Off by default. Once enabled, stays on across Skydive calls until you turn it off. Saves locally and auto-uploads JSON to your server when a receiver token is saved.") {
             if model.brain.routed {
                 Text("Switch Your AI to Skydive by OpenAI to record Skydive sessions.").font(Book.note)
             } else if model.recordingArmed {
-                Text("Armed for your next Skydive call. Close Settings and tap Start Skydive.")
+                Text("Recording is on for Skydive calls.")
                     .font(Book.label).accessibilityIdentifier("eval.skydive.armed")
                 Toggle("Include microphone audio", isOn: Binding(
                     get: { model.recordingAudio },
-                    set: { model.armRecording(consented: true, includeAudio: $0) }
+                    set: { model.armRecording(consented: true, includeAudio: $0, autoUpload: model.recordingAutoUpload) }
                 )).frame(minHeight: 44).accessibilityIdentifier("eval.skydive.audio")
-                Button("Disarm recording", role: .destructive) { model.disarmRecording() }
+                #if !DIVE_PUBLIC
+                Toggle("Auto-upload after call", isOn: Binding(
+                    get: { model.recordingAutoUpload },
+                    set: { model.armRecording(consented: true, includeAudio: model.recordingAudio, autoUpload: $0) }
+                )).frame(minHeight: 44).accessibilityIdentifier("eval.skydive.autoupload")
+                if model.recordingAutoUpload && !session.hasToken {
+                    Text("Save your RECEIVER_TOKEN below to auto-upload after each call.").font(Book.note)
+                }
+                #endif
+                Button("Turn off recording", role: .destructive) { model.disarmRecording() }
                     .accessibilityIdentifier("eval.skydive.disarm")
             } else {
-                Button("Record next Skydive session") { token = ""; armingSkydive = true }
+                Button("Record Skydive sessions") { token = ""; armingSkydive = true }
                     .accessibilityIdentifier("eval.skydive.arm")
             }
         }
-        Button("Start live board") { token = ""; grant = session.requestLive() }.accessibilityIdentifier("eval.live")
-        Button("Start grid exercise") { token = ""; starting = true }.accessibilityIdentifier("eval.start")
         if !session.runs.isEmpty {
-            FlightSection(title:"On this device",footer:"Kept until you delete them. No backup. Losing the device key prevents recovery.") {
+            FlightSection(title:"On this device",footer:"Kept until you delete them. No backup.") {
+                #if !DIVE_PUBLIC
+                if session.hasToken && session.runs.contains(where: { session.runState($0) != .uploaded }) {
+                    Button("Upload pending sessions") {
+                        model.uploadPendingSkydiveSessions()
+                        Task {
+                            try? await Task.sleep(for: .seconds(2))
+                            session.enable(eligible)
+                        }
+                    }.accessibilityIdentifier("eval.upload.pending")
+                }
+                #endif
                 ForEach(session.runs,id:\.self) { id in
                     ViewThatFits(in:.horizontal) {
                         HStack { actions(id) }.fixedSize()
@@ -158,9 +192,18 @@ struct EvalPage: View {
                 }
             }
         }
+        FlightSection(title:"Offline exercises") {
+            Toggle("Enable for this visit",isOn:Binding(get:{ showExercises },set:toggleExercises))
+                .frame(minHeight:44).accessibilityIdentifier("eval.enable").disabled(!eligible)
+            if showExercises {
+                Button("Start live board") { token = ""; grant = session.requestLive() }.accessibilityIdentifier("eval.live")
+                Button("Start grid exercise") { token = ""; starting = true }.accessibilityIdentifier("eval.start")
+            }
+        }
     }
     @ViewBuilder private func actions(_ id: UUID) -> some View {
-        Button("Review \(String(id.uuidString.prefix(8)))") { token = ""; session.review(id) }
+        let status = session.runState(id) == .uploaded ? " · Uploaded" : ""
+        Button("Review \(String(id.uuidString.prefix(8)))\(status)") { token = ""; session.review(id) }
             .accessibilityIdentifier("eval.review")
         Button("Delete local copy",role:.destructive) { deleting = id }
             .accessibilityLabel("Delete local copy \(String(id.uuidString.prefix(8)))")
@@ -203,7 +246,13 @@ struct EvalPage: View {
                 Button(isSkydive ? "Upload JSON to server" : "Upload encrypted copy") { sending = session.reviewed?.run }
                     .disabled(!session.hasToken).accessibilityIdentifier("eval.upload")
             case .uploaded: Text("Server seal verified. SHA-256 \((session.uploadDigest.isEmpty ? session.digest : session.uploadDigest).prefix(12))…").font(Book.note)
-            case .uncertain: Text("Upload status unknown. Check with the server owner before starting another run.")
+            case .uncertain:
+                if isSkydive {
+                    Button("Retry upload to server") { sending = session.reviewed?.run }
+                        .disabled(!session.hasToken).accessibilityIdentifier("eval.upload")
+                } else {
+                    Text("Upload status unknown. Check with the server owner before starting another run.")
+                }
             }
             #endif
             Button(isSkydive ? "Export JSON" : "Export to Mac") { token = ""; exporting = true }
@@ -220,8 +269,12 @@ struct EvalPage: View {
                 SecureField("Receiver token",text:$token).font(Book.label)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .privacySensitive().frame(minHeight:44).accessibilityIdentifier("eval.token")
-                Button("Save in Keychain") { session.saveToken(token); token = "" }
-                    .disabled(!EvalUpload.validToken(token)).accessibilityIdentifier("eval.save")
+                Button("Save in Keychain") {
+                    session.saveToken(token)
+                    token = ""
+                    if model.recordingAutoUpload { model.uploadPendingSkydiveSessions() }
+                }
+                .disabled(!EvalUpload.validToken(token)).accessibilityIdentifier("eval.save")
             }
         }
     }

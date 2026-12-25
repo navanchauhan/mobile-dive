@@ -186,8 +186,9 @@ import Observation
     }
 
     func send(confirmed: Bool) async {
-        guard enabled, confirmed, !busy, exportRequest == nil, hasToken, let trace = reviewed, state == .local,
-              store.state(trace.run) == .local, !Task.isCancelled else { return }
+        guard enabled, confirmed, !busy, exportRequest == nil, hasToken, let trace = reviewed,
+              state == .local || (trace.schema == EvalSkydive.schema && state == .uncertain),
+              store.state(trace.run) != .uploaded, !Task.isCancelled else { return }
         do {
             try trace.validate()
             let data = try store.load(trace.run)
@@ -216,9 +217,71 @@ import Observation
             try store.mark(trace.run,complete:true)
             uploadDigest = expectedDigest
             state = .uploaded
+        } catch EvalFailure.denied {
+            if enabled && reviewed != nil { notice = "Server rejected token (401). Check RECEIVER_TOKEN." }
         } catch {
-            if enabled && reviewed != nil { notice = "Upload unverified. No automatic retry." }
+            if enabled && reviewed != nil { notice = "Upload failed. Check connection and try again." }
         }
+    }
+
+    func runState(_ id: UUID) -> EvalStore.State {
+        store.state(id)
+    }
+
+    /// Uploads a single schema-3 Skydive session as plain JSON over HTTPS+Bearer.
+    /// Safe to retry if a prior upload failed before sealing.
+    static func autoUploadSkydive(_ trace: EvalTrace, store: EvalStore, vault: EvalVault,
+                                  upload: EvalUpload) async -> (uploaded: Bool, notice: String) {
+        guard EvalUpload.available, trace.schema == EvalSkydive.schema else {
+            return (false, "Skydive session saved in Evaluation.")
+        }
+        if store.state(trace.run) == .uploaded {
+            return (true, "Skydive session already uploaded.")
+        }
+        do {
+            guard let raw = try vault.read(.bearer),
+                  let token = String(data: raw, encoding: .utf8),
+                  EvalUpload.validToken(token) else {
+                return (false, "Saved locally. Add RECEIVER_TOKEN in Settings → Evaluation to auto-upload.")
+            }
+            let payload = try EvalExport.canonicalJSON(trace)
+            let expectedDigest = EvalLimits.hash(payload)
+            try store.mark(trace.run, complete: false)
+            let result = try await upload.transfer(payload, token: token, schema: trace.schema,
+                                                   source: trace.source, purpose: trace.purpose,
+                                                   trainingAllowed: trace.training_allowed)
+            guard result == expectedDigest else {
+                return (false, "Saved locally. Upload seal unverified — retry in Evaluation.")
+            }
+            try store.mark(trace.run, complete: true)
+            return (true, "Skydive session uploaded to server.")
+        } catch EvalFailure.denied {
+            return (false, "Saved locally. Server rejected token (401) — check RECEIVER_TOKEN.")
+        } catch {
+            return (false, "Saved locally. Upload failed — will retry automatically.")
+        }
+    }
+
+    /// Uploads all local un-uploaded schema-3 Skydive sessions. Returns (uploadedCount, lastNotice).
+    static func uploadPendingSkydive(store: EvalStore, vault: EvalVault,
+                                     upload: EvalUpload) async -> (count: Int, notice: String?) {
+        guard EvalUpload.available else { return (0, nil) }
+        guard let raw = try? vault.read(.bearer),
+              let token = String(data: raw, encoding: .utf8),
+              EvalUpload.validToken(token) else { return (0, nil) }
+        guard let ids = try? store.list(),
+              let keys = try? vault.keys(create: false) else { return (0, nil) }
+        var uploaded = 0
+        var lastNotice: String?
+        for id in ids where store.state(id) != .uploaded {
+            guard let data = try? store.load(id),
+                  let trace = try? keys.open(data, run: id),
+                  trace.schema == EvalSkydive.schema else { continue }
+            let outcome = await autoUploadSkydive(trace, store: store, vault: vault, upload: upload)
+            if outcome.uploaded { uploaded += 1 }
+            lastNotice = outcome.notice
+        }
+        return (uploaded, lastNotice)
     }
 }
 

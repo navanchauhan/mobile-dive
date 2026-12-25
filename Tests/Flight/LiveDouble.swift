@@ -84,15 +84,18 @@ enum RouterProbe {
     @Published var supportStep:SupportStep = .idle
     @Published var recordingArmed = false
     @Published var recordingAudio = true
+    @Published var recordingAutoUpload = true
     @Published var recordingActive = false
     @Published var lastRecordingNotice = ""
-    func armRecording(consented: Bool, includeAudio: Bool) {
+    func armRecording(consented: Bool, includeAudio: Bool, autoUpload: Bool? = nil) {
         guard phase == .idle, !brain.routed else { return }
         recordingArmed = consented
         recordingAudio = includeAudio
+        if let autoUpload { recordingAutoUpload = autoUpload }
         lastRecordingNotice = ""
     }
     func disarmRecording() { recordingArmed = false }
+    func uploadPendingSkydiveSessions() {}
     func stopRecordingNow(discard: Bool) {
         recordingActive = false
         recordingArmed = false

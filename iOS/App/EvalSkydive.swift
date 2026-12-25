@@ -352,6 +352,28 @@ private final class SkydiveFrameBuffer: @unchecked Sendable {
     }
 }
 
+/// Persistent opt-in preferences for live Skydive session recording.
+/// Off by default on fresh install; once explicitly enabled by the owner,
+/// stays enabled across calls until turned off.
+enum SkydiveRecordingPrefs {
+    static let enabledKey = "flight.skydive.record"
+    static let audioKey = "flight.skydive.recordAudio"
+    static let autoUploadKey = "flight.skydive.autoUpload"
+
+    static var enabled: Bool {
+        get { UserDefaults.standard.bool(forKey: enabledKey) }
+        set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
+    }
+    static var includeAudio: Bool {
+        get { UserDefaults.standard.object(forKey: audioKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: audioKey) }
+    }
+    static var autoUpload: Bool {
+        get { UserDefaults.standard.object(forKey: autoUploadKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: autoUploadKey) }
+    }
+}
+
 /// Explicitly consented, off-by-default live Skydive session recorder.
 /// Captures RGB JPEG screen frames, WebRTC commands/gestures/receipts, replies,
 /// confirmations and optional 16 kHz microphone audio for Gemma fine-tuning.

@@ -639,6 +639,30 @@ private final class MockReceiver {
         let wide = await limited { $0.record(kind: "user_text", payload: "a" + String(repeating: "\u{754C}", count: 9_000)) }
         let kept = wide?.events.first { $0.kind == .user_text }?.payload ?? ""
         check(kept.hasPrefix("a\u{754C}") && (16_000...EvalSkydive.maxPayloadBytes).contains(kept.utf8.count) && !kept.contains("\u{FFFD}"))
-        print("PASS live Skydive recording (schema 3), JPEG resize/encode, 48k->16k audio + WAV, HPKE vault/upload, Mac .dive export, replay and Gemma trajectory.jsonl unpack")
+
+        // Verify automatic post-call upload + retry on failure + pending batch upload.
+        if let autoTrace = wide {
+            var autoItems = [EvalVault.Item: Data]()
+            let autoVault = EvalVault(read: { autoItems[$0] }, save: { autoItems[$0] = $1 }, removeToken: { autoItems[.bearer] = nil })
+            try store.store(autoTrace, keys: autoVault.keys(create: true))
+            let autoSpy = MockReceiver()
+            autoSpy.expectsSkydive = true
+            // Missing token returns clear notice and keeps local copy un-uploaded.
+            let noTok = await EvalSession.autoUploadSkydive(autoTrace, store: store, vault: autoVault, upload: autoSpy.transport)
+            check(!noTok.uploaded && noTok.notice.contains("RECEIVER_TOKEN") && autoSpy.creates == 0)
+            // Failed attempt leaves run retryable by uploadPendingSkydive.
+            try autoVault.save(.bearer, Data("mock-only".utf8))
+            autoSpy.fault = .offline
+            let failed = await EvalSession.autoUploadSkydive(autoTrace, store: store, vault: autoVault, upload: autoSpy.transport)
+            check(!failed.uploaded && store.state(autoTrace.run) == .uncertain)
+            autoSpy.fault = .none
+            let pending = await EvalSession.uploadPendingSkydive(store: store, vault: autoVault, upload: autoSpy.transport)
+            check(pending.count == 1 && store.state(autoTrace.run) == .uploaded && autoSpy.seals == 1)
+            // Already-uploaded run is skipped on subsequent sweeps.
+            let again = await EvalSession.uploadPendingSkydive(store: store, vault: autoVault, upload: autoSpy.transport)
+            check(again.count == 0 && autoSpy.seals == 1)
+            try store.delete(autoTrace.run)
+        }
+        print("PASS live Skydive recording (schema 3), JPEG resize/encode, 48k->16k audio + WAV, HPKE vault/upload, auto-upload/retry, Mac .dive export, replay and Gemma trajectory.jsonl unpack")
     }
 }

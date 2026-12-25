@@ -37,28 +37,51 @@ import AVFAudio
     /// Opt-in, off-by-default live Skydive session recording for fine-tuning.
     let skydiveRecorder = SkydiveRecorder()
     @Published private(set) var recordingArmed = false
-    @Published private(set) var recordingAudio = true
+    @Published private(set) var recordingAudio = SkydiveRecordingPrefs.includeAudio
+    @Published private(set) var recordingAutoUpload = SkydiveRecordingPrefs.autoUpload
     @Published private(set) var recordingActive = false
     @Published private(set) var lastRecordingNotice = ""
     private var recordingCall = false
+    private var uploadingPending = false
     private let evalStore = EvalStore(root: URL.applicationSupportDirectory.appendingPathComponent("GridEvalV1"))
 
-    func armRecording(consented: Bool, includeAudio: Bool) {
+    func armRecording(consented: Bool, includeAudio: Bool, autoUpload: Bool? = nil) {
         guard phase == .idle, !brain.routed else { return }
+        let auto = autoUpload ?? recordingAutoUpload
+        SkydiveRecordingPrefs.enabled = consented
+        SkydiveRecordingPrefs.includeAudio = includeAudio
+        SkydiveRecordingPrefs.autoUpload = auto
         skydiveRecorder.arm(consented: consented, includeAudio: includeAudio)
         recordingArmed = skydiveRecorder.armed
-        recordingAudio = skydiveRecorder.includeAudio
+        recordingAudio = includeAudio
+        recordingAutoUpload = auto
         lastRecordingNotice = ""
     }
     func disarmRecording() {
+        SkydiveRecordingPrefs.enabled = false
         skydiveRecorder.stopAudio()
         skydiveRecorder.disarm()
         recordingArmed = false
     }
+    func uploadPendingSkydiveSessions() {
+        guard EvalUpload.available, !uploadingPending, app.isProtectedDataAvailable else { return }
+        uploadingPending = true
+        let store = evalStore
+        Task { @MainActor in
+            defer { self.uploadingPending = false }
+            let result = await EvalSession.uploadPendingSkydive(store: store, vault: .device, upload: .receiver)
+            if result.count > 0 {
+                self.lastRecordingNotice = result.count == 1
+                    ? "Skydive session uploaded to server."
+                    : "\(result.count) Skydive sessions uploaded to server."
+            } else if let note = result.notice {
+                self.lastRecordingNotice = note
+            }
+        }
+    }
     func stopRecordingNow(discard: Bool) {
         guard recordingActive else { return }
         recordingActive = false
-        recordingArmed = false
         recordingCall = false
         if let rtc = session as? PhoneSession {
             rtc.onRecord = nil
@@ -70,12 +93,37 @@ import AVFAudio
         skydiveRecorder.stopAudio()
         if discard {
             skydiveRecorder.discard()
+            if SkydiveRecordingPrefs.enabled && !brain.routed {
+                skydiveRecorder.arm(consented: true, includeAudio: recordingAudio)
+                recordingArmed = true
+            } else {
+                recordingArmed = false
+            }
             lastRecordingNotice = "Recording discarded."
         } else {
             let store = evalStore
+            let shouldUpload = recordingAutoUpload
+            let keepArmed = SkydiveRecordingPrefs.enabled && !brain.routed
+            let audioOn = recordingAudio
             Task { @MainActor in
                 let saved = await skydiveRecorder.finish(reason: "stopped_early", saveTo: store, vault: .device)
-                lastRecordingNotice = saved != nil ? "Skydive session saved in Evaluation." : "Recording could not be saved."
+                if keepArmed {
+                    skydiveRecorder.arm(consented: true, includeAudio: audioOn)
+                    recordingArmed = true
+                } else {
+                    recordingArmed = false
+                }
+                guard let saved else {
+                    lastRecordingNotice = "Recording could not be saved."
+                    return
+                }
+                if shouldUpload && EvalUpload.available {
+                    lastRecordingNotice = "Uploading Skydive session…"
+                    let outcome = await EvalSession.autoUploadSkydive(saved, store: store, vault: .device, upload: .receiver)
+                    lastRecordingNotice = outcome.notice
+                } else {
+                    lastRecordingNotice = "Skydive session saved in Evaluation."
+                }
             }
         }
     }
@@ -226,6 +274,10 @@ import AVFAudio
     init(){
         controls.publish()
         signedIn=connected
+        if SkydiveRecordingPrefs.enabled && !brain.routed {
+            skydiveRecorder.arm(consented: true, includeAudio: recordingAudio)
+            recordingArmed = skydiveRecorder.armed
+        }
         desk.onChoice={ [weak self] id,yes in self?.choose(id,yes) }
         desk.onReply={ [weak self] words in self?.reply(words) }
         voice.onSpoken={ [weak self] note in
@@ -244,6 +296,7 @@ import AVFAudio
         if phase == .live {voice.begin(systemSpeech:capture?.systemSpeech ?? false)}
         guard phase == .idle,!signingIn else {return}
         account.restoreIfNeeded();signedIn=connected
+        if recordingAutoUpload && EvalUpload.available { uploadPendingSkydiveSessions() }
         if let fault,fault.awaitsReturn,!(fault == .panelOpen && tries>2) {again(fault)}
     }
     /// The phone locked. iOS closes its controls and the screen with it.
@@ -1356,8 +1409,10 @@ import AVFAudio
         call=nil;monitor=nil;watchdog=nil
         audit(code)
         let finalizeRecording = recordingActive || recordingCall
+        let keepRecordingArmed = SkydiveRecordingPrefs.enabled && !brain.routed
+        let shouldAutoUpload = recordingAutoUpload
+        let keepAudio = recordingAudio
         recordingActive = false
-        recordingArmed = false
         recordingCall = false
         if let rtc = session as? PhoneSession {
             rtc.onRecord = nil
@@ -1367,13 +1422,23 @@ import AVFAudio
         }
         skydiveRecorder.setTTSSpeaking(false)
         skydiveRecorder.stopAudio()
-        skydiveRecorder.disarm()
+        if !keepRecordingArmed {
+            skydiveRecorder.disarm()
+            recordingArmed = false
+        }
         session?.close();session=nil
         screen?.onReady=nil;screen?.onEnd=nil
         let cleanup = Task { @MainActor in
+            var savedTrace: EvalTrace?
             if finalizeRecording && skydiveRecorder.active {
-                let saved = await skydiveRecorder.finish(reason: code, saveTo: evalStore, vault: .device)
-                lastRecordingNotice = saved != nil ? "Skydive session saved in Evaluation." : "Recording could not be saved."
+                savedTrace = await skydiveRecorder.finish(reason: code, saveTo: evalStore, vault: .device)
+                lastRecordingNotice = savedTrace != nil
+                    ? (shouldAutoUpload && EvalUpload.available ? "Uploading Skydive session…" : "Skydive session saved in Evaluation.")
+                    : "Recording could not be saved."
+            }
+            if keepRecordingArmed {
+                skydiveRecorder.arm(consented: true, includeAudio: keepAudio)
+                recordingArmed = skydiveRecorder.armed
             }
             defer {
                 closing = nil
@@ -1394,6 +1459,10 @@ import AVFAudio
             await activity.end()
             await oldDriver?.close()
             let off=await route?.close() ?? true
+            if let savedTrace, shouldAutoUpload && EvalUpload.available {
+                let outcome = await EvalSession.autoUploadSkydive(savedTrace, store: evalStore, vault: .device, upload: .receiver)
+                lastRecordingNotice = outcome.notice
+            }
             path?.mark(off ? "closed":"vpn-check")
             var problem=off ? reason : .vpnStop
             if !off {audit("vpn-check")}

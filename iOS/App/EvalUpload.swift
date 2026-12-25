@@ -95,6 +95,7 @@ struct EvalUpload {
         ]])
         try Task.checkCancellation()
         let created = try await send(request("",meta))
+        if created.status == 401 || created.status == 403 { throw EvalFailure.denied }
         guard created.status == 201 else { throw EvalFailure.uncertain }
         let data = try created.object()
         guard let id = data["session_id"] as? String, UUID(uuidString:id) != nil else { throw EvalFailure.invalid }

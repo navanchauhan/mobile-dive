@@ -201,9 +201,7 @@ import XCTest
         button(app, "flight.settings").tap()
         revealSettingsRow(app, "flight.eval")
         button(app, "flight.eval").tap()
-        let toggle = app.switches["eval.enable"].firstMatch
-        XCTAssertTrue(toggle.waitForExistence(timeout: 6))
-        toggle.tap()
+        // Live Skydive recording controls are visible immediately without toggling offline exercises.
         button(app, "eval.skydive.arm").tap()
         button(app, "Cancel").tap()
         XCTAssertFalse(app.staticTexts["eval.skydive.armed"].exists)

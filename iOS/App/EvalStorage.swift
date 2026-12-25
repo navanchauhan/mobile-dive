@@ -116,7 +116,9 @@ struct EvalStore {
         return fm.fileExists(atPath:path(id,"started").path) ? .uncertain : .local
     }
     func mark(_ id: UUID, complete: Bool) throws {
-        try insert(Data([1]),at:path(id,complete ? "sent":"started"))
+        let target = path(id, complete ? "sent" : "started")
+        if fm.fileExists(atPath: target.path) { return }
+        try insert(Data([1]), at: target)
     }
     func delete(_ id: UUID) throws {
         try fm.removeItem(at:path(id))

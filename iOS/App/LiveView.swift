@@ -325,15 +325,16 @@ struct LiveView: View {
                     if model.recordingArmed {
                         Hairline()
                         HStack {
-                            Text("Recording armed · Screen, actions\(model.recordingAudio ? " & mic" : "")")
+                            Text("Recording on · Screen, actions\(model.recordingAudio ? " & mic" : "")")
                                 .font(Book.note).foregroundStyle(FlightPalette.action)
                                 .accessibilityIdentifier("flight.recording.armed")
                             Spacer(minLength: 8)
-                            Button("Disarm") { model.disarmRecording() }
+                            Button("Turn off") { model.disarmRecording() }
                                 .buttonStyle(FlightTextButton())
                                 .accessibilityIdentifier("flight.recording.disarm")
                         }
-                    } else if !model.lastRecordingNotice.isEmpty {
+                    }
+                    if !model.lastRecordingNotice.isEmpty {
                         Hairline()
                         Text(model.lastRecordingNotice).font(Book.note).foregroundStyle(FlightPalette.detail)
                             .accessibilityIdentifier("flight.recording.notice")
