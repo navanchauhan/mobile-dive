@@ -12,14 +12,14 @@ During a recorded Skydive call, Mobile Dive captures:
 - System prompt (`PilotInstructions`) and task-continuation context, Skydive replies/questions (`computer.ink`), typed owner replies, confirmation decisions, safety blocks, and screen view changes.
 - Optional 16 kHz mono PCM16 microphone audio with timeline anchors (gap detection + `SpokenReply` TTS-echo flags, capped at 12 MiB audio / 28 MiB raw total so background encoding stays well within iOS memory budgets and the 64 MiB session cap).
 
-When the call ends (or if you tap **Save now** / **Discard** from Mobile Dive during the call), recording stops synchronously, disarms, encrypts the trace locally with CryptoKit HPKE, and saves it to the same on-device store (`On this device`). Review saved frames and actions in Settings → Evaluation, export an encrypted `.dive` copy to a verified Mac, upload to the configured receiver, or delete the local copy.
+When the call ends (or if you tap **Save now** / **Discard** from Mobile Dive during the call), recording stops synchronously, disarms, saves locally under iOS complete file protection, and appears under **On this device**. Review saved frames and actions in Settings → Evaluation, then tap **Upload JSON to server** (uploads plain JSON over HTTPS + Bearer token to `dive-eval.darkfactoryinc.com`), **Export JSON** (saves a plain `.json` file directly via Files/AirDrop without needing a Mac key), or **Delete local copy**.
 
-To prepare Gemma fine-tuning data on your Mac:
+To unpack a downloaded or exported `.json` session on your Mac or training server:
 ```sh
 bash Tools/build-replay.sh
-build/MacReplay/dive-replay unpack /path/to/session.dive /path/to/output-dir
+build/MacReplay/dive-replay unpack /path/to/session.json /path/to/output-dir
 ```
-After matching the 8-group file fingerprint, `unpack` writes `frames/frame_0001.jpg`…, `audio.wav` + per-step `audio/step_XXXX.wav` slices (when recorded), `trace.json` (including `system_instructions`), and `trajectory.jsonl` (one step per observed frame pairing image paths, normalized `[0, 1]` coordinates, `audio_clip`/`audio_start_ms`/`audio_end_ms`/`audio_has_tts_echo`, user text, model replies, confirmations, `turns` grouped by `batch_id`, raw commands, normalized gestures, and receipts).
+Plain `.json` files unpack non-interactively with no Keychain or fingerprint prompt (encrypted `.dive` files from schema 1/2 still require fingerprint verification). `unpack` writes `frames/frame_0001.jpg`…, `audio.wav` + per-step `audio/step_XXXX.wav` slices (when recorded), `trace.json` (including `system_instructions`), and `trajectory.jsonl` (one step per observed frame pairing image paths, normalized `[0, 1]` coordinates, `audio_clip`/`audio_start_ms`/`audio_end_ms`/`audio_has_tts_echo`, user text, model replies, confirmations, `turns` grouped by `batch_id`, raw commands, normalized gestures, and receipts).
 
 ## Live board, schema 2
 

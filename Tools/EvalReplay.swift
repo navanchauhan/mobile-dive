@@ -85,6 +85,15 @@ enum EvalReplay {
         }
     }
 
+    /// Unpacks a plain JSON trace file (downloaded from the server or exported via Export JSON)
+    /// with no Keychain or recipient key required.
+    @discardableResult
+    static func unpackJSON(_ url: URL, to outDir: URL) throws -> Int {
+        let file = try read(url)
+        let trace = try EvalExport.openJSON(file)
+        return try unpackTrace(trace, to: outDir)
+    }
+
     /// Decrypts a verified `.dive` file and unpacks frames, optional full + per-step 16 kHz WAV audio,
     /// trace metadata (with system instructions), and `trajectory.jsonl` ready for Gemma multimodal fine-tuning.
     @discardableResult
@@ -93,6 +102,10 @@ enum EvalReplay {
         let file = try read(url)
         guard verify(EvalExport.fingerprint(file)) else { throw EvalFailure.denied }
         let trace = try EvalExport.open(file,key:key)
+        return try unpackTrace(trace, to: outDir)
+    }
+
+    private static func unpackTrace(_ trace: EvalTrace, to outDir: URL) throws -> Int {
         let fm = FileManager.default
         let framesDir = outDir.appendingPathComponent("frames", isDirectory: true)
         try fm.createDirectory(at: framesDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

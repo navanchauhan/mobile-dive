@@ -93,12 +93,15 @@ struct EvalPage: View {
             Text("Save two synthetic frames, the scripted move and its result for evaluation only. Nothing leaves this device unless you review and share it.")
         }
         #if !DIVE_PUBLIC
-        .alert("Upload this encrypted run?",isPresented:Binding(get:{ sending != nil },set:{ if !$0 { sending = nil } }),
+        .alert(session.reviewed?.schema == 3 ? "Upload this session?" : "Upload this encrypted run?",
+               isPresented:Binding(get:{ sending != nil },set:{ if !$0 { sending = nil } }),
                presenting:sending) { id in
             Button("Upload now") { Task { if session.reviewed?.run == id && eligible { await session.send(confirmed:true) } } }
             Button("Cancel",role:.cancel) {}
         } message: { _ in
-            Text("The receiver at \(EvalUpload.host) keeps the encrypted copy until its owner deletes it. Only the device key can open it.")
+            Text(session.reviewed?.schema == 3
+                 ? "Uploads this session’s frames, actions, replies and audio (if recorded) as JSON over HTTPS to \(EvalUpload.host)."
+                 : "The receiver at \(EvalUpload.host) keeps the encrypted copy until its owner deletes it. Only the device key can open it.")
         }
         #endif
         .alert("Delete local copy?",isPresented:Binding(get:{ deleting != nil },set:{ if !$0 { deleting = nil } }),
@@ -190,19 +193,20 @@ struct EvalPage: View {
         Text("Grid v1 · \(trace.events.count) verified events · Evaluation only").font(Book.note)
     }
     @ViewBuilder private var transferControls: some View {
+        let isSkydive = session.reviewed?.schema == 3
         if session.busy {
             Button("Stop upload") { session.stop() }
         } else {
             #if !DIVE_PUBLIC
             switch session.state {
             case .local:
-                Button("Upload encrypted copy") { sending = session.reviewed?.run }
+                Button(isSkydive ? "Upload JSON to server" : "Upload encrypted copy") { sending = session.reviewed?.run }
                     .disabled(!session.hasToken).accessibilityIdentifier("eval.upload")
-            case .uploaded: Text("Server seal verified. SHA-256 \(session.digest.prefix(12))…").font(Book.note)
+            case .uploaded: Text("Server seal verified. SHA-256 \((session.uploadDigest.isEmpty ? session.digest : session.uploadDigest).prefix(12))…").font(Book.note)
             case .uncertain: Text("Upload status unknown. Check with the server owner before starting another run.")
             }
             #endif
-            Button("Export to Mac") { token = ""; exporting = true }
+            Button(isSkydive ? "Export JSON" : "Export to Mac") { token = ""; exporting = true }
                 .accessibilityIdentifier("eval.export")
             Button("Back to runs") { token = ""; session.stop() }.accessibilityIdentifier("eval.back")
         }

@@ -40,6 +40,19 @@ import Security
             print("Usage: dive-replay create | recipient | replay FILE | unpack FILE OUTDIR")
             return
         }
+        if args.count == 3 && args[0] == "unpack" {
+            let inputURL = URL(fileURLWithPath: args[1])
+            if let head = try? EvalReplay.read(inputURL), head.first == UInt8(ascii: "{") {
+                do {
+                    let count = try EvalReplay.unpackJSON(inputURL, to: URL(fileURLWithPath: args[2]))
+                    print("Unpacked \(count) frames, trace.json and trajectory.jsonl to \(args[2])")
+                    return
+                } catch {
+                    print("Unpack failed. Check that the file is a valid Mobile Dive JSON trace.")
+                    exit(1)
+                }
+            }
+        }
         guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 else {
             print("Use an interactive Terminal window.")
             exit(1)

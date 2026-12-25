@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// Write-only. The system file picker receives only a sealed envelope.
 struct EvalDocument: FileDocument {
-    static let readableContentTypes: [UTType] = [.data]
+    static let readableContentTypes: [UTType] = [.data, .json]
     let bytes: Data
     init(_ bytes: Data) { self.bytes = bytes }
     init(configuration: ReadConfiguration) throws { throw EvalFailure.denied }
@@ -24,20 +24,25 @@ struct EvalExportPage: View {
     @State private var digest = ""
     @FocusState private var typing: Bool
 
+    private var plainJSON: Bool { trace.schema == EvalSkydive.schema }
+
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
-            Text("Export to Mac").font(Book.heading).accessibilityAddTraits(.isHeader)
-            Text("\(trace.schema == 3 ? "Skydive session" : trace.schema == 1 ? "Scripted grid" : "Live board") · \(trace.blobs.count) frames · \(trace.run.uuidString.prefix(8))")
+            Text(plainJSON ? "Export JSON" : "Export to Mac").font(Book.heading).accessibilityAddTraits(.isHeader)
+            Text("\(plainJSON ? "Skydive session" : trace.schema == 1 ? "Scripted grid" : "Live board") · \(trace.blobs.count) frames · \(trace.run.uuidString.prefix(8))")
                 .font(Book.label)
-            if !digest.isEmpty {
+            if plainJSON {
+                Text("Saves this session’s frames, actions, replies and audio (if recorded) as a plain JSON file. Unpack it with dive-replay unpack on your Mac or server.")
+                Button("Save JSON file") { savePlainJSON() }
+                    .accessibilityIdentifier("export.save.json")
+                Text("Deleting this run in Mobile Dive won’t delete exported files.").font(Book.note)
+            } else if !digest.isEmpty {
                 Text("Compare this file fingerprint with the one shown by the Mac replay tool before opening the run.")
                 fingerprint(digest,"export.digest")
             } else if let request = session.exportRequest {
                 Text("Compare all eight groups with the fingerprint shown on the Mac, or read to you by its owner. Confirm only if every group matches.")
                 fingerprint(request.recipient.fingerprint,"export.fingerprint")
-                Text(trace.schema == 3
-                     ? "The owner of this Mac will be able to see every screen picture, typed text and reply, and hear any microphone audio in this session. You can’t take it back after sharing the file. No device keys are included."
-                     : "This Mac will be able to read the frames, choices, suggestions and timing for this run. No device keys are included.")
+                Text("This Mac will be able to read the frames, choices, suggestions and timing for this run. No device keys are included.")
                 Button("I verified this Mac. Encrypt run") { confirm(request) }
                     .accessibilityIdentifier("export.confirm")
             } else {
@@ -50,7 +55,7 @@ struct EvalExportPage: View {
                 Button("Check recipient",action:check).accessibilityIdentifier("export.check")
                 Text("Only this export uses the code. No recipient is saved.").font(Book.note)
             }
-            if let document {
+            if !plainJSON, let document {
                 Button("Save encrypted copy") { save(document) }.accessibilityIdentifier("export.save")
                 Text("Choose a location you control. A cloud folder may sync the encrypted file. Deleting this run here won’t delete saved copies.").font(Book.note)
             }
@@ -58,13 +63,32 @@ struct EvalExportPage: View {
             Button("Back to review") { reset(); close() }.accessibilityIdentifier("export.back")
         }
         .onDisappear { reset() }
-        .fileExporter(isPresented:$picking,document:document,contentTypes:[.data],
-                      defaultFilename:"MobileDive-\(UUID().uuidString.prefix(8)).dive") { result in
+        .fileExporter(isPresented:$picking,document:document,
+                      contentTypes:[plainJSON ? .json : .data],
+                      defaultFilename:"MobileDive-\(trace.run.uuidString.prefix(8)).\(plainJSON ? "json" : "dive")") { result in
             switch result {
             case .success: complete()
-            case .failure: reset(); message = "Could not save. Check the destination and verify the Mac again."
+            case .failure: reset(); message = plainJSON ? "Could not save JSON file." : "Could not save. Check the destination and verify the Mac again."
             }
         } onCancellation: { reset() }
+    }
+
+    private func savePlainJSON() {
+        guard eligible(), session.reviewed?.run == trace.run, !picking else { reset(); return }
+        do {
+            let bytes = try session.exportJSON(run:trace.run)
+            let file = EvalDocument(bytes)
+            document = file
+            #if DIVE_FLIGHT
+            picking = true
+            #else
+            try saveTestEnvelope(file.bytes)
+            complete()
+            #endif
+        } catch {
+            reset()
+            message = "Could not export JSON."
+        }
     }
 
     private func fingerprint(_ text: String, _ id: String) -> some View {
@@ -99,7 +123,7 @@ struct EvalExportPage: View {
     }
     private func complete() {
         document = nil
-        message = "Encrypted copy saved."
+        message = plainJSON ? "JSON file saved." : "Encrypted copy saved."
     }
     private func reset() {
         session.cancelExport()

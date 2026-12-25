@@ -531,8 +531,26 @@ private final class MockReceiver {
         session.saveToken("mock-only")
         await session.send(confirmed: true)
         check(session.state == .uploaded && spy.creates == 1 && spy.seals == 1)
+        // Schema 3 uploads plain canonical JSON directly over HTTPS+Bearer (no device-key encryption).
+        let uploadedBytes = (0..<spy.saved.count).reduce(into: Data()) { $0.append(spy.saved[$1]!) }
+        check(uploadedBytes.first == UInt8(ascii: "{"))
+        check(try EvalExport.openJSON(uploadedBytes) == trace)
+        check(spy.digest == EvalLimits.hash(uploadedBytes) && session.uploadDigest == spy.digest)
 
-        // Export to Mac via HPKE .dive, replay, and unpack into Gemma dataset directory.
+        // Direct plain JSON export (no recipient key or fingerprint) + non-interactive unpackJSON.
+        let directJSON = try session.exportJSON(run: trace.run)
+        check(directJSON == uploadedBytes)
+        let jsonURL = store.root.appendingPathComponent("skydive.json")
+        try directJSON.write(to: jsonURL)
+        defer { try? FileManager.default.removeItem(at: jsonURL) }
+        let jsonUnpackDir = store.root.appendingPathComponent("unpacked-json", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: jsonUnpackDir) }
+        let jsonUnpackedCount = try EvalReplay.unpackJSON(jsonURL, to: jsonUnpackDir)
+        check(jsonUnpackedCount == 3)
+        check(try Data(contentsOf: jsonUnpackDir.appendingPathComponent("frames/frame_0001.jpg")) == trace.blobs[0].pixels)
+        check(FileManager.default.fileExists(atPath: jsonUnpackDir.appendingPathComponent("trajectory.jsonl").path))
+
+        // Export to Mac via HPKE .dive still works too, replay, and unpack into Gemma dataset directory.
         let macKey = Curve25519.KeyAgreement.PrivateKey()
         let macRecipient = EvalRecipient(key: macKey.publicKey)
         try session.prepareExport(run: trace.run, code: macRecipient.code)

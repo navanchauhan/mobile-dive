@@ -30,15 +30,24 @@ enum EvalExport {
         return stride(from:0,to:hash.count,by:8).map { String(hash[$0..<$0+8]) }.joined(separator:" ")
     }
 
-    private static func encoded(_ trace: EvalTrace) throws -> Data {
+    static func canonicalJSON(_ trace: EvalTrace) throws -> Data {
         try trace.validate()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys,.withoutEscapingSlashes]
-        return try encoder.encode(trace)
+        let bytes = try encoder.encode(trace)
+        guard bytes.count <= limit else { throw EvalFailure.full }
+        return bytes
+    }
+
+    static func openJSON(_ data: Data) throws -> EvalTrace {
+        guard (2...limit).contains(data.count) else { throw EvalFailure.invalid }
+        let trace = try JSONDecoder().decode(EvalTrace.self,from:data)
+        try trace.validate()
+        return trace
     }
 
     static func seal(_ trace: EvalTrace, for recipient: EvalRecipient) throws -> Data {
-        let message = try encoded(trace)
+        let message = try canonicalJSON(trace)
         var sender = try HPKE.Sender(recipientKey:recipient.key,ciphersuite:suite,info:magic)
         let header = magic + sender.encapsulatedKey
         let file = header + (try sender.seal(message,authenticating:header))
@@ -55,7 +64,7 @@ enum EvalExport {
         let plain = try reader.open(file.dropFirst(size),authenticating:header)
         let trace = try JSONDecoder().decode(EvalTrace.self,from:plain)
         // Reject additional fields, alternate encodings and unknown event graphs.
-        guard try encoded(trace) == plain else { throw EvalFailure.invalid }
+        guard try canonicalJSON(trace) == plain else { throw EvalFailure.invalid }
         return trace
     }
 }

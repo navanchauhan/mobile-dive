@@ -18,6 +18,7 @@ import Observation
     private(set) var runs: [UUID] = []
     private(set) var reviewed: EvalTrace?
     private(set) var digest = ""
+    private(set) var uploadDigest = ""
     private(set) var state = EvalStore.State.local
     private(set) var notice = ""
     var busy: Bool { transfer != nil }
@@ -57,6 +58,7 @@ import Observation
         draft = nil
         reviewed = nil
         digest = ""
+        uploadDigest = ""
         notice = ""
     }
     // Every consent response, control and timeout belongs to one run.
@@ -173,6 +175,16 @@ import Observation
         return try EvalExport.seal(trace,for:grant.recipient)
     }
 
+    /// Direct plain JSON export for live Skydive sessions (no recipient key needed).
+    func exportJSON(run: UUID) throws -> Data {
+        guard available, let trace = reviewed, trace.run == run,
+              trace.schema == EvalSkydive.schema else { throw EvalFailure.denied }
+        let local = try store.load(run)
+        guard EvalLimits.hash(local) == digest,
+              try vault.keys(create:false).open(local,run:run) == trace else { throw EvalFailure.invalid }
+        return try EvalExport.canonicalJSON(trace)
+    }
+
     func send(confirmed: Bool) async {
         guard enabled, confirmed, !busy, exportRequest == nil, hasToken, let trace = reviewed, state == .local,
               store.state(trace.run) == .local, !Task.isCancelled else { return }
@@ -182,12 +194,16 @@ import Observation
             guard EvalLimits.hash(data) == digest, try vault.keys(create:false).open(data,run:trace.run) == trace,
                   let raw = try vault.read(.bearer), let token = String(data:raw,encoding:.utf8),
                   EvalUpload.validToken(token) else { throw EvalFailure.invalid }
+            // Skydive live sessions (schema 3) upload directly as plain JSON over HTTPS+Bearer
+            // so the server can unpack frames, audio and trajectory.jsonl without device keys.
+            let payload = trace.schema == EvalSkydive.schema ? try EvalExport.canonicalJSON(trace) : data
+            let expectedDigest = EvalLimits.hash(payload)
             // Persist before create. A missing receipt must never trigger a second POST.
             try store.mark(trace.run,complete:false)
             state = .uncertain
             notice = ""
             let task = Task { [upload] in
-                try await upload.transfer(data,token:token,schema:trace.schema,
+                try await upload.transfer(payload,token:token,schema:trace.schema,
                                           source:trace.source,purpose:trace.purpose,
                                           trainingAllowed:trace.training_allowed)
             }
@@ -196,8 +212,9 @@ import Observation
             let result = try await withTaskCancellationHandler {
                 try await task.value
             } onCancel: { task.cancel() }
-            guard !task.isCancelled, result == digest else { throw EvalFailure.uncertain }
+            guard !task.isCancelled, result == expectedDigest else { throw EvalFailure.uncertain }
             try store.mark(trace.run,complete:true)
+            uploadDigest = expectedDigest
             state = .uploaded
         } catch {
             if enabled && reviewed != nil { notice = "Upload unverified. No automatic retry." }

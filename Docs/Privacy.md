@@ -29,7 +29,7 @@ A recording holds pictures of your entire screen, text you typed or the AI typed
 
 **What it is for.** Recordings are meant for training and evaluating another AI model, Gemma, to control a phone.
 
-**Where it goes.** Recordings are encrypted and stay on your device. Nothing is sent automatically. A recording leaves only if you review it, choose Export to Mac, confirm the recipient’s key, save the encrypted file and pass it on yourself. The owner of that Mac can then see and hear everything in it.
+**Where it goes.** Recordings stay on your device under iOS file protection. Nothing is sent automatically. A recording leaves only if you review it and choose **Export JSON** (or **Upload JSON to server** in internal builds with a configured server token). Anyone you send the file or server access to can see and hear everything in it.
 
 **Taking part is optional.** Record only things you are comfortable sharing, on a test device if you can. Don’t record people who haven’t agreed. The terms of the AI service you use also apply to its replies and may limit how they can be reused.
 
