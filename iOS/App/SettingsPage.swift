@@ -1,3 +1,4 @@
+// Modified by Navan Chauhan for universal iPad/iPhone external beta compliance (Apache-2.0). See MobileDive-NOTICE.txt.
 import AVFAudio
 import SwiftUI
 import UserNotifications
@@ -137,7 +138,7 @@ struct SettingsPage: View {
             FlightSection(title: "About") {
                 Outside(title: "Source on GitHub", note: "navanchauhan/mobile-dive",
                         link: URL(string: "https://github.com/navanchauhan/mobile-dive")!)
-                Text("Based on Mobile Dive by PallavAg. Apache License 2.0.")
+                Text("Based on Mobile Dive by PallavAg. Apache License 2.0. Unaffiliated with Apple or OpenAI.")
                     .font(Book.note).foregroundStyle(FlightPalette.detail).padding(.vertical, 12)
             }
             Text("Mobile Dive \(Bundle.main.version)").font(Book.note).foregroundStyle(FlightPalette.detail)
@@ -325,7 +326,7 @@ private struct SettingsPrivacy: View {
                 ? "What your calls send and cost is under Your AI. Mobile Dive is an independent app."
                 : "Calls use your ChatGPT allowance. Mobile Dive is an independent app. Its experimental sign-in may appear as Codex.") {
             Outside(title: "Privacy", note: "What is shared, and with whom",
-                link: URL(string: "https://mobile-dive.web.app/privacy")!)
+                link: URL(string: "https://github.com/navanchauhan/mobile-dive/blob/external-48/Docs/Privacy.md")!)
             if signedIn {
                 Button { leaving = true } label: {
                     FlightRow(title: "Sign out of \(brain.account)")

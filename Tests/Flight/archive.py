@@ -37,8 +37,10 @@ def verify(b,identifier):
                 assert set(i['UIAppFonts']) == fonts
                 for asset in fonts | {'abrilfatface-OFL.txt', 'ebgaramond-OFL.txt', 'carlito-OFL.txt'}:
                     assert (b/asset).read_bytes() == (Path(__file__).resolve().parents[2]/'iOS/App/Fonts'/asset).read_bytes()
-            if int(i['CFBundleVersion']) >= 30:
+            if 30 <= int(i['CFBundleVersion']) < 48:
                 assert i['ITSAppUsesNonExemptEncryption'] is False
+            elif int(i['CFBundleVersion']) >= 48:
+                assert 'ITSAppUsesNonExemptEncryption' not in i
             assert i['UIRequiresFullScreen']
             assert i['UISupportedInterfaceOrientations']==['UIInterfaceOrientationPortrait']
             assert set(i['UISupportedInterfaceOrientations~ipad'])=={
