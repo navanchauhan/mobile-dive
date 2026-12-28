@@ -22,6 +22,7 @@ import AVFAudio
     @Published private(set) var fault:FlightFault?
     private(set) var report=""
     @Published private(set) var status=""
+    private(set) var airplane:AirplaneChange?
     @Published private(set) var level:Float=0
     @Published private(set) var lastAnswer:String?
     /// A step Skydive won't take without its owner.
@@ -47,9 +48,13 @@ import AVFAudio
     private var askedAt=0.0, renewedAt=0.0
     /// Since when this call has been up. Never, while it is dialled again.
     private var lineUp=0.0
+    /// When Mobile Dive itself was last open. Skydive hears nothing new then.
+    private var inFront=0.0
     private var stuck=false
     private let microphone=MicRoute()
     private var lastApp=ReturnPlace()
+    /// The process in front before the owner came here.
+    private var outside:Int32=0
     private var returning:UUID?
     private var expectedPID:Int32?
     private var foregroundSample=0.0
@@ -253,7 +258,12 @@ import AVFAudio
     private func goBack(){
         guard phase == .live,app.applicationState == .active,let driver,let service=session else {return}
         status=ResumeGate.selectionPrompt
-        guard let target=lastApp.target(at:now),!recovery.paused,!pending else {return}
+        guard !recovery.paused,!pending else {return}
+        let target=lastApp.target(at:now)
+        let pid=outside
+        if target == nil {
+            guard !resumeGate.waiting,lastApp.destination != .home,pid>0 else {return}
+        }
         let id=ticket,attempt=UUID()
         returning=attempt
         Task {
@@ -262,17 +272,21 @@ import AVFAudio
             guard self.returning==attempt,self.ticket==id,self.phase == .live,self.driver===driver,
                   self.session===service,self.app.applicationState == .active,self.app.isProtectedDataAvailable,
                   self.book?.matchesScope==true,!self.pending,!self.recovery.paused,
-                  front?.valid==true,front?.pid==ProcessInfo.processInfo.processIdentifier,
-                  self.lastApp.target(at:self.now)==target else {return}
-            if self.resumeGate.waiting {self.expectedPID=target.pid}
-            let (sent,pid)=await driver.issueTracked(.open("App"),app:target.bundle,before:self.now+1,display:nil)
-            guard self.returning==attempt,self.ticket==id,self.session===service else {return}
-            if sent != .sent || pid != target.pid {self.requireSelection();return}
-            // Require observations made after activation, including when the
-            // monitor missed the brief switch into Mobile Dive.
-            if self.resumeGate.waiting {
-                self.revision &+= 1;self.changed=self.now
-                service.changeView(self.revision,after:self.changed)
+                  front?.valid==true,front?.pid==ProcessInfo.processInfo.processIdentifier else {return}
+            if let target {
+                guard self.lastApp.target(at:self.now)==target else {return}
+                if self.resumeGate.waiting {self.expectedPID=target.pid}
+                let (sent,launched)=await driver.issueTracked(.open("App"),app:target.bundle,before:self.now+1,display:nil)
+                guard self.returning==attempt,self.ticket==id,self.session===service else {return}
+                if sent != .sent || launched != target.pid {self.requireSelection();return}
+                // Require observations made after activation, including when the
+                // monitor missed the brief switch into Mobile Dive.
+                if self.resumeGate.waiting {
+                    self.revision &+= 1;self.changed=self.now
+                    service.changeView(self.revision,after:self.changed)
+                }
+            } else if !self.resumeGate.waiting,self.lastApp.destination != .home,self.outside==pid {
+                await driver.bringBack(pid)
             }
         }
     }
@@ -377,10 +391,10 @@ import AVFAudio
         if test {readyForLogin=false}
         supportStep = prepare ? .checking : .idle
         path.mark(prepare ? "prepare" : (test ? "check":"start"))
-        phase = .waking;status="Starting the local connection…";fault=nil;lastAnswer=nil
+        phase = .waking;status="Starting the local connection…";airplane=nil;fault=nil;lastAnswer=nil
         retiredReads.removeAll();recoveryCount=0
         pending=false;taps=0;events=0;switches=0;frames=0;rejected=0;latencies=[];activeSeconds=0
-        ask=nil;stranger=nil;stuck=false;spoken=0;rejoins=0;lastApp=ReturnPlace()
+        ask=nil;stranger=nil;stuck=false;spoken=0;rejoins=0;lastApp=ReturnPlace();outside=0;inFront=0
         returning=nil;expectedPID=nil;foregroundSample=0
         launched=now;started=0;lastContext=0;arriving=0;tapped=0;lastAudit=0;revision=0;pid=0
         audit("opening")
@@ -411,6 +425,7 @@ import AVFAudio
                 // The owner's own VPN may be the only way to the download, and
                 // starting ours disconnects it. So download first.
                 let files=prepare ? try await download(id,path:path) : nil
+                if path.kind == .offline {try await comeOnline(id,path:path)}
                 launched=now
                 path.mark("route-start")
                 try await route.start(service:FlightPort.remembered() ?? FlightPort.usual)
@@ -473,7 +488,9 @@ import AVFAudio
         if restoreData {
             path.mark("waiting-on")
             status="Controls connected. Now turn Airplane Mode off, or Cellular Data back on, and return here."
+            airplane = .off
             try await waitPath(id,path:path,online:true)
+            airplane=nil
             restoreData=false
             status="Verifying the connection…"
             try await waitActive(id,limit:6)
@@ -482,6 +499,13 @@ import AVFAudio
             path.mark("restored")
         }
     }
+    /// iOS doesn’t start a VPN without any network, so get one first.
+    private func comeOnline(_ id:UUID,path:FlightPath) async throws {
+        path.mark("waiting-online")
+        status="Turn off Airplane Mode, or join Wi-Fi. Without Wi-Fi, you’ll turn it on again in a moment."
+        try await waitPath(id,path:path,online:true)
+        status="Starting the local connection…"
+    }
     /// iOS closes its pairing service while cellular is the only network. It
     /// opens again on Wi-Fi or offline, and a link made then keeps working after
     /// cellular returns. The owner changes the setting, never Mobile Dive.
@@ -489,7 +513,9 @@ import AVFAudio
         path.mark("waiting-off")
         restoreData=true
         status="iOS can’t open controls on cellular alone. Turn on Airplane Mode in Control Center, then close Control Center. You’ll turn it off again in a moment."
+        airplane = .on
         try await waitPath(id,path:path,online:false)
+        airplane=nil
         restoreData=path.kind != .wifi
         status="Checking device controls…"
         path.mark("retry-after-change")
@@ -872,13 +898,15 @@ import AVFAudio
         else {return false}
         return true
     }
+    /// Seconds before each try. The first is at once, so a short drop goes unnoticed.
+    private static let pauses=[0.0,1,2,4,8]
     /// The owner is still sharing, so a call that dropped is dialled again on
     /// the same screen and microphone. Nothing that was planned is repeated.
     private func dropped(_ id:UUID,_ service:any PhoneCall,_ reason:FlightFault?,code:String){
         guard ticket==id,session===service else {return}
         // A long call may drop now and then. Only drops in a row count.
         if now-lineUp>60 {rejoins=0}
-        guard phase == .live,rejoins<3,service.mayRejoin,let capture,capture.latestFrame != nil,now-capture.lastAudioAt<3 else {
+        guard phase == .live,rejoins<Self.pauses.count,service.mayRejoin,let capture,capture.latestFrame != nil,now-capture.lastAudioAt<3 else {
             finish(reason,code:code);return
         }
         do {try book?.interrupt(.disconnected)} catch {memoryFailure();return}
@@ -890,12 +918,14 @@ import AVFAudio
         // A pending launch is not evidence of the foreground at disconnect.
         if lastApp.target(at:now)==nil {lastApp=ReturnPlace()}
         returning=nil;expectedPID=nil;lastAnswer=nil;needsInstruction=false
+        let pause=Self.pauses[rejoins]
         rejoins+=1
         askedAt=max(askedAt,service.busyAt)
         lineUp = .infinity
         link?.mark("rejoin",note:code)
         ask=nil;desk.withdraw()
-        let next=dial(), wait=rejoins
+        let next=dial()
+        next.resume(after:service)
         service.close()
         session=next
         microphone.use(next.voice)
@@ -917,7 +947,7 @@ import AVFAudio
         guard let earlier=book?.context() else {memoryFailure();return}
         call=Task {
             do {
-                try await Task.sleep(for:.milliseconds(500*wait*wait))
+                try await Task.sleep(for:.seconds(pause))
                 try self.check(id)
                 try await next.connect(account:self.account,capture:capture,earlier:earlier)
             } catch is CancellationError {}
@@ -979,7 +1009,7 @@ import AVFAudio
         guard tunnel?.connected==true else {throw FlightFault.vpnLost}
         guard capture.latestFrame != nil,now-capture.lastAudioAt<1.6 else {throw FlightFault.noMedia}
         recovery.restored();recoveryCount=0
-        pid=top;revision=1;changed=boundary;lastContext=now;started=now;lineUp=now
+        pid=top;outside=top;revision=1;changed=boundary;lastContext=now;started=now;lineUp=now
         askedAt=now;renewedAt=now
         phase = .live;status=""
         activity.connected()
@@ -1010,8 +1040,10 @@ import AVFAudio
         // Still the stale answer after an app was opened. Say so in the report.
         if top==stranger,switches>0,now>arriving+2,!stuck {stuck=true;link?.mark("front-stuck")}
         guard top != pid || force else {return}
+        let own=ProcessInfo.processInfo.processIdentifier
         pid=top
-        if top != ProcessInfo.processInfo.processIdentifier,!resumeGate.waiting,!needsInstruction {status=""}
+        if top != own,!stuck {outside=top}
+        if top != own,!resumeGate.waiting,!needsInstruction {status=""}
         // The switch that asked for this app already began a new view.
         guard force || now>=arriving || resumeGate.waiting else {return}
         revision &+= 1;changed=now
@@ -1114,7 +1146,10 @@ import AVFAudio
         activeSeconds=Int(now-started)
         if forgotten() {finish(nil,code:"quiet");return}
         if let capture,now-capture.lastAudioAt>MicWatch.limit+2 {finish(.noMedia,code:"audio-stopped");return}
-        if now-lineUp>8 && app.applicationState != .active && (frames==0 || session?.voice.deliveredFrames==0) {
+        // Dialled again while Mobile Dive was open, so it couldn't listen yet.
+        if !resumeGate.waiting,session?.voice.deliveredFrames==0 {session?.arm()}
+        if app.applicationState == .active {inFront=now}
+        if now-max(lineUp,inFront)>8 && (frames==0 || session?.voice.deliveredFrames==0) {
             finish(.noMedia,code:"no-media");return
         }
         if now-lastAudit>3 {audit("live");lastAudit=now}
@@ -1185,7 +1220,11 @@ import AVFAudio
             events+=1
             let issued=now
             pace.received(part,at:issued)
-            if case .tap=part {tapped=issued;taps+=1;latencies.append(Int(1000*(issued-origin)))}
+            switch part {
+            case .tap:tapped=issued;taps+=1;latencies.append(Int(1000*(issued-origin)))
+            case .pressHold:tapped=issued;taps+=1
+            default:break
+            }
             if part.navigation {
                 if case .home=part {lastApp.home()}
                 else {lastApp.opened(requested,pid:launchedPID,at:issued)}
@@ -1242,7 +1281,7 @@ import AVFAudio
             self.book=nil
         }
         if follow==nil {requestedTask=nil;resumeGate=ResumeGate();needsInstruction=false}
-        lastApp=ReturnPlace();returning=nil;expectedPID=nil
+        lastApp=ReturnPlace();outside=0;airplane=nil;returning=nil;expectedPID=nil
         voice.finish()
         ticket=UUID()
         app.isIdleTimerDisabled=false
@@ -1369,9 +1408,14 @@ import AVFAudio
             guard live.phase == .idle,!live.signingIn,!setup.busy,!setup.pairing,
                   missing == nil else {return .setup}
             guard app.applicationState == .background else {return .start}
+            guard await FlightPath.onWiFi() else {return .start}
         }
         try await press(next)
         return nil
+    }
+    static func isOnCall() async -> Bool {
+        if let closing=live.closing {await closing.value}
+        return live.phase != .idle
     }
     /// What the owner still has to do in the app before a call can start elsewhere.
     private static var missing:FlightFault? {setup.repairSuggested ? .pairSaved:live.missing}

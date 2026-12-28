@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import CoreText
+import zlib
 
 @main struct SessionChecks {
     static func sample(_ lines: [(String, CGFloat)], light: Bool = false) -> CGImage {
@@ -17,6 +18,66 @@ import CoreText
             CTLineDraw(result,context)
         }
         return context.makeImage()!
+    }
+    /// A dropped call hands its tasks and notes to the next one.
+    static func checkMemory() {
+        func update(_ id:String,_ base:Int,_ more:[String:Any])->[String:Any] {
+            ["update_id":id,"base_revision":base,"next_task_id":2].merging(more){$1}
+        }
+        func reply(_ memory:CallMemory,_ message:[String:Any])->[String:Any]? {
+            if case .message(let body)=memory.take(message) {return body}
+            return nil
+        }
+        func pages(_ memory:CallMemory,_ page:Int=0)->[Data]? {
+            if case .pages(let data)=memory.take(["type":"memory.history.request","origin_revision":7,"page_index":page,"stream":"gzip-binary-v1"]) {return data}
+            return nil
+        }
+        let memory=CallMemory()
+        precondition(((memory.offer()["history"] as! [String:Any])["remaining_items"] as! Int)==0 && memory.empty)
+        let notes=(0..<3000).map{["id":"n\($0)","created":Double($0),"ciphertext":UUID().uuidString+UUID().uuidString] as [String:Any]}
+        let first=update("a",0,["upsert_tasks":[["id":1,"state":"active","request":"Tap C"]],"upsert_items":notes])
+        for _ in 0..<2 {
+            let ack=reply(memory,["type":"memory.update","update":first])!
+            precondition(ack["update_id"] as? String=="a" && ack["revision"] as? Int==1 && ack["outcome"] as? String=="committed")
+        }
+        // A long one comes in parts, in any order.
+        let long=try! JSONSerialization.data(withJSONObject:update("b",1,["delete_item_ids":["n2999"],"upsert_items":[["id":"n0","created":9000.0]]]))
+        func part(_ index:Int,_ data:Data)->[String:Any] {
+            ["type":"memory.update","chunk":["update_id":"b","index":index,"count":2,"data":data.base64EncodedString()]]
+        }
+        precondition(reply(memory,part(1,long.suffix(20)))==nil && reply(memory,part(0,long.dropLast(20)))?["revision"] as? Int==2)
+        let next=memory.offer(),state=next["state_snapshot"] as! [String:Any]
+        precondition((state["tasks"] as! [[String:Any]]).first?["state"] as? String=="active")
+        precondition(state["last_update_id"] as? String=="b" && state["revision"] as? Int==2 && state["next_task_id"] as? Int==2)
+        precondition((next["history"] as! [String:Any])["remaining_items"] as? Int==2999)
+        // Pages carry their place and add up to every note, newest first.
+        let frames=pages(memory)!
+        var whole=[Int:Data](),order=[[String:Any]]()
+        for frame in frames {
+            func number(_ from:Int,_ count:Int)->Int {frame[from..<from+count].reduce(0){$0<<8|Int($1)}}
+            precondition(number(0,8)==7 && number(16,4)<number(20,4) && frame.count<=24+(32<<10))
+            whole[number(8,8),default:Data()]+=frame.dropFirst(24)
+        }
+        for page in whole.keys.sorted() {order+=try! JSONSerialization.jsonObject(with:unzip(whole[page]!)) as! [[String:Any]]}
+        precondition(whole.count>1 && frames.count>whole.count && order.count==2999)
+        precondition(order[0]["id"] as? String=="n0" && order[1]["id"] as? String=="n2998" && order.last?["id"] as? String=="n1")
+        precondition(pages(memory,1)==nil && reply(memory,["type":"computer.commands"])==nil)
+        precondition(reply(memory,["type":"memory.attachment.request","attachment_id":"x"])?["attachment_id"] as? String=="x")
+        precondition(CallMemory.concerns(Data(#"{"type":"memory.update"}"#.utf8)) && !CallMemory.concerns(Data(#"{"type":"error","text":"\"memory."}"#.utf8)))
+        print("Passed a dropped call's tasks and notes")
+    }
+    static func unzip(_ data:Data)->Data {
+        var z=z_stream(),input=[UInt8](data),out=[UInt8](repeating:0,count:4<<20)
+        precondition(inflateInit2_(&z,31,ZLIB_VERSION,Int32(MemoryLayout<z_stream>.size))==Z_OK)
+        defer {inflateEnd(&z)}
+        return input.withUnsafeMutableBufferPointer { source in
+            out.withUnsafeMutableBufferPointer { target in
+                z.next_in=source.baseAddress;z.avail_in=uInt(source.count)
+                z.next_out=target.baseAddress;z.avail_out=uInt(target.count)
+                precondition(inflate(&z,Z_FINISH)==Z_STREAM_END)
+                return Data(target.prefix(Int(z.total_out)))
+            }
+        }
     }
     static func main() async throws {
         try await checkStartupSignals()
@@ -37,6 +98,12 @@ import CoreText
         precondition(mic.step(at:11.1,lastAudio:9.5) == .fine && mic.step(at:12.4,lastAudio:9.5) == .reclaim)
         precondition(mic.step(at:12.6,lastAudio:12.5) == .fine && mic.step(at:14,lastAudio:12.5) == .reclaim)
         precondition(mic.step(at:32,lastAudio:12.5) == .reclaim && mic.step(at:33,lastAudio:12.5) == .lost)
+        var link=LinkWatch()
+        precondition(!link.lost(at:1,down:true,dead:false) && !link.lost(at:5,down:true,dead:false))
+        precondition(!link.lost(at:7,down:false,dead:false) && !link.lost(at:8,down:true,dead:false))
+        precondition(link.lost(at:13.1,down:true,dead:false) && link.lost(at:14,down:false,dead:true))
+        precondition(!HeldPicture.due(at:15,last:1) && HeldPicture.due(at:17,last:1))
+        checkMemory()
         let fixture = sample([("apple.com",0.08),("MacBook Pro",0.14),("Buy",0.18),
                               ("Learn more",0.38),("Search or enter website",0.86)],light:true)
         try await paceChecks(fixture)
@@ -98,6 +165,15 @@ import CoreText
             precondition(point.receipts["tap"]?["status"] as? String==(allowed ? "succeeded":"failed"))
             precondition(hits==(allowed ? 1:0))
         }
+        // A long press is one finger that stays down, sent once.
+        let press=TestSession()
+        press.frame=fixture
+        press.present()
+        press.perform={try await press.deliver($0,id:press.ticket)}
+        try await press.message(["type":"computer.commands","updates":[
+            command("down",["type":"computer.hold","x":360,"y":640]),command("up",["type":"computer.release"])]])
+        precondition(press.receipts["up"]?["status"] as? String=="succeeded" && press.driver!.attempts==1)
+        precondition(press.taps==1 && press.latencies.isEmpty && press.confirmed==1)
         // Keep the existing failure fence for typing, interrupted drags and replays.
         let bad=command("bad",["type":"computer.move","x":9000,"y":300])
         let hold=command("hold",["type":"computer.hold","from":["x":100,"y":200]])

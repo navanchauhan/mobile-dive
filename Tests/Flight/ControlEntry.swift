@@ -14,7 +14,11 @@ import Foundation
     var recordPermission=Permission.granted
 }
 @MainActor enum PairStore {static var present=true}
-struct FlightPath {let start:Double}
+@MainActor struct FlightPath {
+    let start:Double
+    static var wifi=true
+    static func onWiFi() async -> Bool { wifi }
+}
 @MainActor final class FlightModel {var busy=false,pairing=false,repairSuggested=false}
 struct FlightFault:Error {
     let message:String
@@ -120,6 +124,9 @@ struct ResumeGate {var waiting=false}
         live.app.applicationState = .active
         try await handoff(.start)
         live.app.applicationState = .background
+        FlightPath.wifi = false
+        try await handoff(.start)
+        FlightPath.wifi = true
         live.unresolved=true
         do {try await shortcut();fatalError("unresolved")} catch let fault as FlightFault {
             precondition(fault.message=="uncertain" && requests.take()==nil && picker.starts==2)

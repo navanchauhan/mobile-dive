@@ -25,7 +25,7 @@ struct TaskRecord: Codable, Equatable {
             case .tap: self = .tap
             case .pinch: self = .pinch
             case .drag: self = .drag
-            case .hold: self = .hold
+            case .hold, .pressHold: self = .hold
             case .text, .enter, .erase: self = .typing
             case .open, .home, .spotlight, .switcher: self = .navigation
             }

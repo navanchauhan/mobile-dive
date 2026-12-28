@@ -43,6 +43,15 @@ enum FlightPort {
     static func remember(_ port: UInt16, store: UserDefaults = .standard, boot: Int = bootTime()) {
         store.set(Int(port), forKey: portKey)
         store.set(boot, forKey: bootKey)
+        store.removeObject(forKey: missingKey)
+    }
+    /// No port answered. True once the phone was restarted since that began,
+    /// so the owner isn't told to do the same again.
+    private static let missingKey = "flight.port.missing"
+    static func missing(store: UserDefaults = .standard, boot: Int = bootTime()) -> Bool {
+        let first = store.integer(forKey: missingKey)
+        guard first > 0 else { store.set(boot, forKey: missingKey); return false }
+        return abs(first - boot) >= 30
     }
     static func remembered(store: UserDefaults = .standard, boot: Int = bootTime()) -> UInt16? {
         // The clock can be corrected after a restart, which moves the boot time a little.

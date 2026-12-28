@@ -13,6 +13,8 @@ struct FlightFault: Error, Equatable, Sendable {
     var fix: Fix = .retry
     /// Fixed words and numbers for the report. Never device or account text.
     var trace: String? = nil
+    /// What Skydive answered, if it was Skydive that refused.
+    var trouble: ServiceTrouble? = nil
 
     var label: String { "MD-\(code)" }
     /// Often gone a moment later, so setup tries again by itself first. Nothing
@@ -87,11 +89,28 @@ extension FlightFault {
         steps: ["Join Wi-Fi, or turn on Airplane Mode in Control Center.",
                 "Tap Try again and wait for Mobile Dive to connect.",
                 "Turn cellular back on when asked. The session keeps working."])
-    static let notFound = Self(code: 31, title: "Controls aren’t running",
-        message: "iOS isn’t offering its control service on this iPhone right now.",
-        steps: ["Check that Developer Mode is on in Settings → Privacy & Security.",
-                "Join Wi-Fi.",
-                "Restart your iPhone, unlock it and try again. A restart starts the service again."])
+    static let notFound = Self(code: 31, title: "Restart to bring back controls",
+        message: "iOS isn’t running the service that lets Mobile Dive tap and type. A restart usually fixes that.",
+        steps: ["Restart your iPhone and unlock it.",
+                "Join Wi-Fi, then try again in Mobile Dive.",
+                "Still stuck? Turn Developer Mode off and on in Settings → Privacy & Security."])
+    /// The same with a likelier way out, going by what this phone reports.
+    static let notFoundOffline = Self(code: 31, title: "Join Wi-Fi and try again",
+        message: "Without Wi-Fi, iOS may not run the service that lets Mobile Dive tap and type.",
+        steps: ["Join a Wi-Fi network. It doesn’t need internet access, and another phone’s hotspot works.",
+                "Tap Try again.",
+                "Still stuck? Restart your iPhone, unlock it and try again."])
+    static let notFoundThroughVPN = Self(code: 31, title: "Turn off your other VPN",
+        message: "Mobile Dive went through your VPN and didn’t find iOS’s control service there.",
+        steps: ["Turn it off in its own app, and Connect On Demand too.",
+                "Tap Try again. Mobile Dive then uses its own local VPN.",
+                "Still stuck? Restart your iPhone, unlock it and try again."])
+    static let notFoundAfterRestart = Self(code: 31, title: "Reset Developer Mode",
+        message: "The restart didn’t bring back the iOS service that lets Mobile Dive tap and type.",
+        steps: ["Turn it off in Settings → Privacy & Security → Developer Mode. Your iPhone restarts.",
+                "Turn it on there again. After the second restart, unlock and tap Turn On.",
+                "Turn off other VPNs and ad blockers, then try again.",
+                "Still stuck? Tap Details and send the report."])
     static let occupied = Self(code: 32, title: "Another VPN is answering",
         message: "Something else replied at the address Mobile Dive uses to reach this iPhone.",
         steps: ["Disconnect other VPN, proxy and ad-blocking apps.",
@@ -229,7 +248,7 @@ extension FlightFault {
                 message: "OpenAI turned down this ChatGPT account. Mobile Dive is free and has no plan of its own.",
                 steps: ["Check your ChatGPT plan. Pro and Business Premium include Skydive. Plus only has a limited trial.",
                         "In the EEA, the UK and Switzerland, only Business Premium includes it.",
-                        "To use another account, sign out in Mobile Dive and connect ChatGPT again."]).traced(trouble.note)
+                        "To use another account, sign out in Mobile Dive and connect ChatGPT again."], trace: trouble.note, trouble: trouble)
         case .setup:
             message = "Skydive didn’t accept how Mobile Dive started the call."
             steps = ["Update Mobile Dive in TestFlight, then try again.",
@@ -241,7 +260,7 @@ extension FlightFault {
             message = "Skydive reported a problem and couldn’t continue. Your setup is fine."
             steps = ["Tap Try again.", "If it keeps happening, tap Details and send the report."]
         }
-        return Self(code: 75, title: "Skydive stopped the call", message: message, steps: steps).traced(trouble.note)
+        return Self(code: 75, title: "Skydive stopped the call", message: message, steps: steps, trace: trouble.note, trouble: trouble)
     }
 
     /// OpenAI answered the request to start a call with something else.
@@ -254,7 +273,7 @@ extension FlightFault {
         return Self.refused(trouble).traced("HTTP \(status) \(trouble.note)")
     }
 
-    static let guide = URL(string: "https://github.com/navanchauhan/mobile-dive/blob/ipad-support/Docs/Troubleshooting.md")!
+    static let guide = URL(string: "https://github.com/navanchauhan/mobile-dive/blob/external-49/Docs/Troubleshooting.md")!
     var link: URL { URL(string: Self.guide.absoluteString + "#" + label.lowercased()) ?? Self.guide }
 
     /// Every fixed entry, for tests and for checking the guide.
@@ -319,6 +338,11 @@ struct FlightFinding: Equatable, Sendable {
     var answeredForAll = false
     var localNetworkDenied = false
     var developerMode: Bool? = nil
+    var withoutWiFi = false
+    /// The owner's own VPN carried the connection.
+    var throughVPN = false
+    /// Nothing answered before the last restart either.
+    var restarted = false
 }
 
 extension FlightFault {
@@ -338,9 +362,20 @@ extension FlightFault {
             if finding.cellularOnly { return .cellular }
             if finding.answeredForAll { return .occupied }
             if finding.localNetworkDenied && !finding.searched { return .localNetwork }
-            return .notFound
+            return missing(finding)
         case .developerMode: return .developerMode
         case .ready, .local, .stopped: return .internalProblem
         }
+    }
+    /// No port answered. The first thing to try depends on the phone.
+    private static func missing(_ finding: FlightFinding) -> Self {
+        if finding.withoutWiFi { return .notFoundOffline }
+        if finding.throughVPN { return .notFoundThroughVPN }
+        if finding.restarted { return .notFoundAfterRestart }
+        var fault = Self.notFound
+        if finding.developerMode == nil { fault.steps.insert("Check that Developer Mode is on in Settings → Privacy & Security.", at: 0) }
+        // A start from Control Center tries only the known ports.
+        else if !finding.searched { fault.steps.insert("Tap Try again once more first.", at: 0) }
+        return fault
     }
 }

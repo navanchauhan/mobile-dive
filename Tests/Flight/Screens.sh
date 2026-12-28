@@ -16,6 +16,6 @@ cp iOS/App/KeyboardLayouts.json "$work/"
  sed -n '/^    private static func streamDiagnostic(/,/^    }$/p; /^    private struct Shape {/,/^    }$/p; /^    private func screen(/,/^    }$/p' iOS/App/Capture.swift | sed 's/^    private /    /'
  echo '}'
 } > "$work/Screens.swift"
-swiftc -swift-version 5 -parse-as-library iOS/App/{LaunchName,TypingLayout,Channel,ScreenFrame,ScreenPose,SkydiveRenderer,PilotAction}.swift "$work/Screens.swift" -o "$work/check"
+swiftc -swift-version 5 -parse-as-library iOS/App/{LaunchName,TypingLayout,Channel,FlightPolicy,PhoneMove,ScreenFrame,ScreenPose,SkydiveRenderer,PilotAction}.swift "$work/Screens.swift" -o "$work/check"
 "$work/check"
 bash Tests/Flight/Motion.sh

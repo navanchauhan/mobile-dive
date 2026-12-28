@@ -189,7 +189,7 @@ import Foundation
             } else {
                 quick = ""
                 early?.gate.shut(); early = nil
-                if !instantly(words) { begin(words, gate: Gate(open: true)) }
+                if !instantly(words) { line.moved(); begin(words, gate: Gate(open: true)) }
             }
         } else if work == nil || early != nil, Self.plain(early?.words ?? "") != Self.plain(words) {
             // Still talking: what was started for half a sentence is dropped.
@@ -242,9 +242,10 @@ import Foundation
             return ok
         })
     }
-    /// "Open Maps" or "go home" needs no model. Only a whole sentence counts.
+    /// "Open Maps" or "go home" needs no model. Only a whole sentence counts,
+    /// and not as the answer to a question.
     private func instantly(_ words: String) -> Bool {
-        guard setup.instant, let gesture = PhoneMove.instant(words) else { return false }
+        guard setup.instant, !line.waiting, let gesture = PhoneMove.instant(words) else { return false }
         counters["instant", default: 0] += 1
         let started = now
         work?.cancel()
@@ -424,7 +425,7 @@ import Foundation
     }
 
     private func carryOut(_ step: Step, words: String, first: Bool, moved: inout Double, jumped: inout Bool, patience: inout Double, over: inout Bool) async -> Outcome {
-        let known = ["pinch", "long_press", "tap", "scroll", "type_text", "open_app", "press", "drag", "wait", "reply", "confirm", "hang_up", "ignore"].contains(step.name)
+        let known = ["pinch", "long_press", "tap", "press_and_hold", "scroll", "type_text", "open_app", "press", "drag", "wait", "reply", "confirm", "hang_up", "ignore"].contains(step.name)
         counters[known ? step.name : "other", default: 0] += 1
         func outcome(_ ok: Bool, _ note: String = "") -> Outcome { Outcome(step: step, ok: ok, note: note) }
         switch PhoneMove.read(step.name, step.arguments.isEmpty ? "{}" : step.arguments, size: hands.pixels ? shown?.size ?? (1000, 1000) : (1000, 1000)) {
@@ -444,6 +445,10 @@ import Foundation
             if let why = outdated(x, y, first: first) { counters["moved", default: 0] += 1; return outcome(false, why) }
             moved = now
             return await deliver([.tap(x, y)]) ? outcome(true) : outcome(false, "The tap didn't arrive.")
+        case .hold(let x, let y, let seconds):
+            if let why = outdated(x, y, first: first) { counters["moved", default: 0] += 1; return outcome(false, why) }
+            moved = now
+            return await deliver([.pressHold(x, y, seconds)]) ? outcome(true) : outcome(false, "It didn't arrive.")
         case .taps(let points):
             for (index, point) in points.enumerated() {
                 if let why = outdated(point.x, point.y, first: first && index == 0) {

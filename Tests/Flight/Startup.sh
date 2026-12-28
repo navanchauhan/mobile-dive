@@ -9,9 +9,10 @@ swiftfile="$work/Start.swift"
 cat >"$swiftfile" <<'SWIFT'
 import Foundation
 import CoreGraphics
-enum Scenario:CaseIterable { case staleFront, signedOut, unpaired, micDenied, locked, routeFails, departed, refused, unknownContext, wrongApp, good, changing, stillBlocked, delayed, stale, rejectedPair, failureAfterVerify, goodCheck, routeLost, cancelBeforeRetry, lostAfterRestore, missing, staleImage, ambiguousImage, approved, preinstalled, unknownAfter, changedLater, ticketDenied, cancelledDownload, authMissing, installFailure, noSecondWrite, wrongAppAfter, wifiRequired, assetsFailed, cancelAfterTicket, otherInstall, inventoryFail, devOff, lostReply, refusedWrite, lateService, invisibleImage, developerOff, silentPort, movedPort, stalledOnce, cellularCheck, readerStalled }
+enum Scenario:CaseIterable { case staleFront, signedOut, unpaired, micDenied, locked, routeFails, departed, refused, unknownContext, wrongApp, good, changing, startsOffline, stillBlocked, delayed, stale, rejectedPair, failureAfterVerify, goodCheck, routeLost, cancelBeforeRetry, lostAfterRestore, missing, staleImage, ambiguousImage, approved, preinstalled, unknownAfter, changedLater, ticketDenied, cancelledDownload, authMissing, installFailure, noSecondWrite, wrongAppAfter, wifiRequired, assetsFailed, cancelAfterTicket, otherInstall, inventoryFail, devOff, lostReply, refusedWrite, lateService, invisibleImage, developerOff, silentPort, movedPort, stalledOnce, cellularCheck, readerStalled }
 @MainActor var scenario=Scenario.good
 @MainActor var trace:[String]=[]
+enum AirplaneChange {case on,off}
 enum State { case active, inactive, foregroundActive, idle, waking, denied, ok }
 struct GlideError:Error { var message:String;var account=false; init(_ s:String){message=s} }
 struct UIWindowScene {var activationState:State = .foregroundActive; var screen=Screen()}
@@ -39,16 +40,17 @@ enum FlightPort {
     static func order(_ hints:Hints,remembered:UInt16?)->[UInt16] {[usual]+hints.adverts.map(\.port)}
     static func remembered()->UInt16? {nil}
     static func remember(_ port:UInt16){}
+    static func missing()->Bool {false}
 }
 @MainActor class FlightPath {
     enum Kind {case wifi,cellular,offline,other,unknown}
-    var kind:Kind = [.changing,.stillBlocked,.lostAfterRestore,.cellularCheck].contains(scenario) ? .cellular : .wifi
+    var kind:Kind = scenario == .startsOffline ? .offline : [.changing,.stillBlocked,.lostAfterRestore,.cellularCheck].contains(scenario) ? .cellular : .wifi
     var stages:[String]=[]
     func fact(_ name:String,_ value:String){}
     func mark(_ stage:String,_ mask:Int = -3,note:String?=nil){
         stages.append(stage)
         if stage=="waiting-off" { kind = .offline }
-        if stage=="waiting-on" { kind = .cellular }
+        if ["waiting-on","waiting-online"].contains(stage) { kind = .cellular }
     }
 }
 @MainActor enum FlightAssets {
@@ -123,7 +125,7 @@ struct FlightScene {let valid:Bool;var pid:Int32?;var reason:String?}
         let attempt=Self.attempt
         func result()->(FlightStage,FlightCause) {
             switch scenario {
-            case .changing,.lostAfterRestore:return attempt<=2 ? (.dial,.refused):(.done,.none)
+            case .changing,.startsOffline,.lostAfterRestore:return attempt<=2 ? (.dial,.refused):(.done,.none)
             case .stillBlocked,.refused,.cancelBeforeRetry,.cellularCheck:return (.dial,.refused)
             case .delayed:return attempt==1 ? (.dial,.timeout):(.done,.none)
             case .rejectedPair:return (.verify,.rejected)
@@ -167,9 +169,9 @@ struct FlightScene {let valid:Bool;var pid:Int32?;var reason:String?}
 }
 @MainActor final class Startup {
     var app=MockApp(), phase:State = .idle, signedIn = scenario != .signedOut, brain=Brain.skydive, signingIn=false, pending=false
-    var checking=false,checked=false,restoreData=false,link:FlightPath?,connector:FlightConnector?
+    var airplane:AirplaneChange?;var checking=false,checked=false,restoreData=false,link:FlightPath?,connector:FlightConnector?
     enum Follow {case retry, prepare, start}
-    var follow:Follow?,tries=0,prepared=false,resume=false,stranger:Int32?,stuck=false,rejoins=0,spoken=0,lastApp=ReturnPlace(),returning:UUID?,expectedPID:Int32?,foregroundSample=0.0,continuing=false,ask:Int?
+    var follow:Follow?,tries=0,prepared=false,resume=false,stranger:Int32?,stuck=false,rejoins=0,spoken=0,lastApp=ReturnPlace(),outside:Int32=0,inFront=0.0,returning:UUID?,expectedPID:Int32?,foregroundSample=0.0,continuing=false,ask:Int?
     var needsPairing=false, installedHere=false,preparing=false,readyForLogin=false,supportStep:SupportStep = .idle
     var retiredReads=[String:Int](),recoveryCount=0
     var ticket=UUID(), tunnel:RecoveryTunnel?, driver:FlightDriver?
@@ -265,9 +267,10 @@ cat >> "$swiftfile" <<'SWIFT'
                 case .installFailure:precondition(!trace.contains("driver-off") && trace.contains("install") && !c.checked)
                 default:fatalError()
                 }
-            } else if s == .changing {
+            } else if s == .changing || s == .startsOffline {
                 precondition(trace == ["opening","pairing","route","open","open","open","connected","context","context","present"])
-                precondition(c.link?.stages.contains("restored")==true && !c.restoreData)
+                precondition(c.link?.stages.contains("restored")==true && !c.restoreData && c.airplane==nil)
+                precondition(c.link?.stages.contains("waiting-online") == (s == .startsOffline))
             } else if s == .delayed {
                 precondition(trace == ["opening","pairing","route","open","open","connected","context","present"])
             } else if s == .silentPort {

@@ -45,3 +45,21 @@ struct MicWatch {
         return .reclaim
     }
 }
+
+/// Skydive hangs up about a minute after the last picture. None are sent while
+/// Mobile Dive is open or the screen is black, so it gets the last one again.
+/// That one never counts as the current screen: no step may follow from it.
+enum HeldPicture {
+    static func due(at now: Double, last: Double) -> Bool { now - last > 15 }
+}
+
+/// A short gap in the network heals by itself. A longer one needs a new call.
+struct LinkWatch {
+    private var since: Double?
+    mutating func lost(at now: Double, down: Bool, dead: Bool) -> Bool {
+        guard down || dead else { since = nil; return false }
+        let start = since ?? now
+        since = start
+        return dead || now - start > 5
+    }
+}

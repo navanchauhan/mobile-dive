@@ -15,6 +15,7 @@ private final class Capture {
 }
 @MainActor private final class Driver {
     var actions=[Gesture]()
+    var broughtBack=[Int32]()
     var top=ProcessInfo.processInfo.processIdentifier
     var receipt:Int32?=42
     var pose:ScreenPose?=ScreenPose(id:1,width:1640,height:2360,turn:0,screens:1)
@@ -28,6 +29,7 @@ private final class Capture {
     func issueHomeFromFlight(before:Double,stranger:Int32?) async ->Sent {
         actions.append(.home);transition?();return .sent
     }
+    func bringBack(_ pid:Int32) async { broughtBack.append(pid) }
     var sample:(()->Void)?
     func readPose() async ->ScreenPose? {pose}
     func current(budget:UInt32) async ->FlightScene? {sample?();return await current()}
@@ -42,6 +44,7 @@ private final class Capture {
     func close(){alive=false}
     func changeView(_ rev:UInt64,after:Double){}
     func arm(){armed=true}
+    func resume(after previous:PhoneCall){}
     func fence(){}
     func connect(account:Int,capture:Capture,earlier:String?) async throws {
         precondition(earlier != nil)
@@ -73,7 +76,8 @@ private final class Stub {
     var tunnel:Tunnel?=Tunnel()
     let activity=Stub()
     var link:Stub?=Stub(),book:TaskBook?,resumeGate=ResumeGate(),needsInstruction=false
-    var lastApp=ReturnPlace(),lastAnswer:String?,phase=Phase.live,app=App(),ask:Ask?,ticket=UUID(),status=""
+    var lastApp=ReturnPlace(),outside:Int32=0,lastAnswer:String?,phase=Phase.live,app=App(),ask:Ask?,ticket=UUID(),status=""
+    static let pauses=[0.0,1,2,4,8]
     var rejoins=0,switches=0,recoveryCount=0,revision:UInt64=1,pid:Int32=0,stranger:Int32?,stuck=false
     var now=100.0,lineUp=99.0,askedAt=100.0,arriving=0.0,changed=0.0,lastContext=0.0,started=0.0,renewedAt=0.0
     var foregroundSample=0.0,observedFrame=0.0,returning:UUID?,expectedPID:Int32?,pending=false,continuing=false
@@ -146,8 +150,14 @@ private final class Stub {
         capture?.size=CGSize(width:1536,height:1068)
         try openTask()
         try await connected(ticket,fromControl:true)
-        precondition(pid==42 && session!.armed && phase == .live)
+        precondition(pid==42 && outside==42 && session!.armed && phase == .live)
         await expect([])
+        // Answering in Mobile Dive brings back the already-open app by PID.
+        front(own)
+        ask=Ask();allow(true)
+        for _ in 0..<100 where returning != nil {try? await Task.sleep(for:.milliseconds(1))}
+        precondition(driver!.broughtBack == [42])
+        front(42)
         try book!.begin(.tap(0.4,0.4))
         try book!.interrupt(.disconnected)
         phase = .idle

@@ -1,6 +1,6 @@
 # Privacy
 
-This policy covers the clean external beta of Mobile Dive (`1.0 (48)`) published by Navan Chauhan from [navanchauhan/mobile-dive](https://github.com/navanchauhan/mobile-dive/tree/external-48). It is an independent fork of [Mobile Dive by PallavAg](https://github.com/PallavAg/mobile-dive) and is unaffiliated with Apple or OpenAI.
+This policy covers the clean external beta of Mobile Dive (`1.0 (49)`) published by Navan Chauhan from [navanchauhan/mobile-dive](https://github.com/navanchauhan/mobile-dive/tree/external-49). It is an independent fork of [Mobile Dive by PallavAg](https://github.com/PallavAg/mobile-dive) and is unaffiliated with Apple or OpenAI.
 
 There is no advertising, analytics, tracking, session recording, evaluation upload, or model-training collection in this build. The app has no account or backend server of its own.
 

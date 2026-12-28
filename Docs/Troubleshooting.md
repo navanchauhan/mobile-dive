@@ -189,13 +189,17 @@ iOS closes its pairing service while cellular is the only network. It is open on
 
 ### MD-31
 
-**Controls aren’t running**
+**Restart to bring back controls**
 
-iOS isn’t offering its control service on this iPhone right now.
+iOS isn’t running the service that lets Mobile Dive tap and type. Up to build 43 this was called “Controls aren’t running”.
 
-1. Check that Developer Mode is on in Settings → Privacy & Security.
-2. Join Wi-Fi.
-3. Restart your iPhone, unlock it and try again. A restart starts the service again.
+1. Restart your iPhone and unlock it.
+2. Join Wi-Fi, then try again in Mobile Dive. The network doesn’t need internet access, and another phone’s hotspot works.
+3. Still stuck? Turn off other VPNs and ad blockers, and **Connect On Demand** in them.
+4. Turn Developer Mode off in Settings → Privacy & Security → Developer Mode. Your iPhone restarts. Turn it on there again, and after the second restart unlock and tap Turn On. If iOS then asks for a new pairing, choose Pair again in Mobile Dive.
+5. Update iOS. If nothing helps, tap Details and send the report.
+
+The app leads with the step that fits your iPhone. Without Wi-Fi it says **Join Wi-Fi and try again**, with your own VPN carrying the connection **Turn off your other VPN**, and if a restart didn’t help **Reset Developer Mode**.
 
 Mobile Dive asked iOS for the service’s port, tried the usual one and then greeted every other high port on this iPhone. None answered as the pairing service.
 

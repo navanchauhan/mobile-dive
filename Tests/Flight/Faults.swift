@@ -103,6 +103,16 @@ import Foundation
         check(fault(.dial,.refused){$0.localNetworkDenied=true;$0.searched=true}==31,"a full search needs no lookup")
         check(fault(.dial,.refused){$0.developerMode=false}==40,"Developer Mode explains the rest")
         check(fault(.dial,.refused){$0.developerMode=nil}==31,"unknown is not off")
+        // The same code, with the way out that fits this phone.
+        func way(_ edit:(inout FlightFinding)->Void)->FlightFault {
+            var finding=FlightFinding(last:.at(.dial,.refused));finding.developerMode=true;finding.searched=true;edit(&finding)
+            return .opening(finding)
+        }
+        let ways=[way{_ in},way{$0.restarted=true},way{$0.restarted=true;$0.throughVPN=true},way{$0.restarted=true;$0.throughVPN=true;$0.withoutWiFi=true},
+                  way{$0.developerMode=nil},way{$0.searched=false}]
+        check(ways.map(\.title)==["Restart to bring back controls","Reset Developer Mode","Turn off your other VPN","Join Wi-Fi and try again","Restart to bring back controls","Restart to bring back controls"],"\(ways.map(\.title))")
+        check(ways[4].steps[0].contains("Developer Mode is on") && ways[5].steps[0].contains("Try again"),"the cheap check comes first")
+        check(ways.allSatisfy{$0.code==31 && $0.message.count<=190 && $0.steps.allSatisfy{$0.hasSuffix(".") && $0.count<=190}},"every way is short")
         check(fault(.verify,.rejected)==33 && fault(.pairing,.rejected)==33,"pair again")
         check(fault(.verify,.identity)==34 && fault(.verify,.closed)==35,"identity and stall")
         check(fault(.tunnel,.timeout)==36 && fault(.listener,.timeout)==36 && fault(.services,.timeout)==37,"later stages")
@@ -135,6 +145,10 @@ import Foundation
         FlightPort.remember(58104,store:store,boot:1000)
         check(FlightPort.remembered(store:store,boot:1004)==58104,"same boot")
         check(FlightPort.remembered(store:store,boot:5000)==nil && FlightPort.remembered(store:store,boot:0)==nil,"forgotten after a restart")
+        check(!FlightPort.missing(store:store,boot:5000) && !FlightPort.missing(store:store,boot:5004),"the first failure and a second try")
+        check(FlightPort.missing(store:store,boot:9000) && FlightPort.missing(store:store,boot:9004),"a restart didn't help")
+        FlightPort.remember(58104,store:store,boot:1000)
+        check(!FlightPort.missing(store:store,boot:9000),"it worked in between")
         store.set(80,forKey:"flight.port")
         check(FlightPort.remembered(store:store,boot:1000)==nil,"a damaged value is ignored")
         store.removePersistentDomain(forName:"flight.port.test")

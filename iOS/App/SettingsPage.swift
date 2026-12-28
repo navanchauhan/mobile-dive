@@ -326,7 +326,7 @@ private struct SettingsPrivacy: View {
                 ? "What your calls send and cost is under Your AI. Mobile Dive is an independent app."
                 : "Calls use your ChatGPT allowance. Mobile Dive is an independent app. Its experimental sign-in may appear as Codex.") {
             Outside(title: "Privacy", note: "What is shared, and with whom",
-                link: URL(string: "https://github.com/navanchauhan/mobile-dive/blob/external-48/Docs/Privacy.md")!)
+                link: URL(string: "https://github.com/navanchauhan/mobile-dive/blob/external-49/Docs/Privacy.md")!)
             if signedIn {
                 Button { leaving = true } label: {
                     FlightRow(title: "Sign out of \(brain.account)")

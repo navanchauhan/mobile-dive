@@ -30,6 +30,12 @@ https://github.com/OpenMinis/iCTRL
 https://github.com/StikDebug/StikDebug/blob/main/PAIRING.md
 https://github.com/Raynan00/cell-use
 
+Skydive's session memory
+The messages that carry a task across a dropped call follow these MIT-licensed clients.
+https://github.com/yetone/magpie, copyright 2026 yetone
+https://github.com/colonelpanic8/freefall, copyright 2026 Ivan Malison
+https://github.com/INotSleep/ripcord, copyright 2026 inotsleep
+
 Mobile Dive device control
 Mobile Dive uses the MIT-licensed developer connection sources identified
 in iOS/Vendor/README.md. See the included RoamRun and iphone-control

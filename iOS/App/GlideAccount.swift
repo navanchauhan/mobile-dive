@@ -161,12 +161,12 @@ struct SessionVault {
               self.session?.access == old.access else { throw GlideError.account("Couldn’t renew your sign-in. Try again.") }
         try save(result,access:access,accountID:old.accountID,previous:old)
     }
-    func answer(_ sdp: String, width: Int, height: Int, folds: Bool = false, earlier: String? = nil, fromControl: Bool = false) async throws -> String {
+    func answer(_ sdp: String, width: Int, height: Int, folds: Bool = false, earlier: String? = nil, fromControl: Bool = false, memory: [String:Any] = [:]) async throws -> String {
         if let current = session, let expiry = current.expires, expiry.timeIntervalSinceNow < 90 {
             try await renew(current)
         }
         guard let current = session else { throw GlideError.account("Sign in first.") }
-        var request = URLRequest(url:URL(string:"https://chatgpt.com/realtime/sd")!, timeoutInterval:24)
+        var request = URLRequest(url:URL(string:"https://chatgpt.com/realtime/sd")!, timeoutInterval:earlier == nil ? 24 : 8)
         request.httpMethod = "POST"
         request.setValue("Bearer " + current.access, forHTTPHeaderField:"Authorization")
         request.setValue(current.accountID, forHTTPHeaderField:"ChatGPT-Account-Id")
@@ -178,7 +178,7 @@ struct SessionVault {
             "drawing":["supported":["ink","annotations.clear"]],"previews":["label_text"],
             "timing":["sleep_mode":"relative","client_monotonic":true,"client_action_freshness":true]]
         let instructions = PilotInstructions(width:width,height:height,pad:FlightDevice.isPad,folds:folds,earlier:earlier,aloud:SpeechChoice.aloud,fromControl:fromControl)
-        let session: [String:Any] = ["type":"skydive","computer":computer,"context":instructions.text]
+        let session = (["type":"skydive","computer":computer,"context":instructions.text] as [String:Any]).merging(memory) { own,_ in own }
         let body: [String:Any] = ["session":session,"transport":["type":"webrtc","dcid":0,"sdp":sdp]]
         request.httpBody = try JSONSerialization.data(withJSONObject:body)
         var (data,response) = try await http.data(for:request)

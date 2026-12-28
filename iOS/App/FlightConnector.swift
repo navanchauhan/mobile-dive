@@ -83,7 +83,11 @@ import Foundation
     }
 
     private func fault()->FlightFault {
-        .opening(finding).traced(finding.last.line+(finding.searched ? " · searched":""))
+        finding.withoutWiFi=[.offline,.other].contains(path.kind)
+        finding.throughVPN=route.shared
+        // Only a full search shows that the service is missing.
+        if finding.searched,FlightFault.opening(finding) == .notFound {finding.restarted=FlightPort.missing()}
+        return .opening(finding).traced(finding.last.line+(finding.searched ? " · searched":"")+(finding.restarted ? " · also before a restart":""))
     }
     private func alive() throws {
         try host.check()

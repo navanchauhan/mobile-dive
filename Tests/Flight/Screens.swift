@@ -52,8 +52,14 @@ import Foundation
         let control = PilotInstructions(width: 1536, height: 1068, pad: true, fromControl: true).text
         check(!control.contains("Start at Home") && control.contains("Stay on the current screen"), "Control Center keeps current app")
         let resumed = PilotInstructions(width: 1536, height: 1068, pad: true, earlier: "{}").text
-        check(fresh.contains("Start at Home") && !resumed.contains("Start at Home"), "fresh session only")
+        check(fresh.contains("Stay in the app that is open") && !fresh.contains("Start at Home") && !resumed.contains("Start at Home"), "stay in open app")
         check(resumed.contains("Stay on the current screen") && !resumed.contains("Afterwards open that app"), "continuation")
+        // Duo wide-iPhone gets Split View instructions; non-foldable iPhones and iPads never do.
+        let duoPrompt = PilotInstructions(width: 1536, height: 1080, pad: false, folds: true).text
+        check(duoPrompt.contains("Open in Split View"), "Duo Split View instructions")
+        check(!PilotInstructions(width: 706, height: 1536, pad: false, folds: false).text.contains("Split View"), "plain iPhone has no Split View")
+        check(!PilotInstructions(width: 1536, height: 1068, pad: true, folds: true).text.contains("Split View"), "iPad never gets Duo Split View")
+        check(!fresh.contains("Split View") && !control.contains("Split View"), "iPad full-screen only")
         // A layout changes text entry, never the continuation or gesture instructions.
         for id in ["tr-t-k0-osx-qwerty-var", TypingLayout.screen.id] {
             UserDefaults.standard.register(defaults: [TypingLayout.preference: id])
@@ -233,6 +239,7 @@ import Foundation
         let moved=tap(&open,["x":["relative":105.6],"y":["relative":0]])!
         check(near(moved,CGPoint(x:0.6,y:0.5)),"relative moves are in picture pixels")
         check(open.idle.area==area && open.idle.point==nil,"a fresh cursor keeps the screen's place")
+        open=open.idle
         if case .action(.drag(let a,let b,_))?=try? open.decode(["type":"computer.scroll","dy":-20],now:0) {
             check(near(a,CGPoint(x:0.5,y:0.85)) && near(b,CGPoint(x:0.5,y:0.15)),"scrolls use the whole screen")
         } else {check(false,"scroll")}

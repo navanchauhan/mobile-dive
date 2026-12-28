@@ -40,6 +40,8 @@ extension SoloAudio: VoiceInput {}
 
     /// A new connection. Only app-owned historical context can be carried over.
     func connect(account: GlideAccount, capture: PhoneCapture, earlier: String?) async throws
+    /// Carry over RAM-only session state when dialling again after a drop.
+    func resume(after previous: any PhoneCall)
     /// Turns on the microphone, once another app is in front.
     func arm()
     /// Another app or screen is in front since `time`.
@@ -50,6 +52,9 @@ extension SoloAudio: VoiceInput {}
     func confirmGesture(_ question: String) async -> Bool
     func answer(_ id: UUID, _ yes: Bool)
     func close()
+}
+extension PhoneCall {
+    func resume(after previous: any PhoneCall) {}
 }
 extension PhoneSession: PhoneCall {
     var voice: any VoiceInput { input }

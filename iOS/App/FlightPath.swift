@@ -72,6 +72,10 @@ import OSLog
         }
         return lines.joined(separator:"\n")
     }
+    static func onWiFi() async -> Bool {
+        for await path in NWPathMonitor(requiredInterfaceType:.wifi) {return path.status == .satisfied}
+        return false
+    }
     func close(){done=true;[monitor,wifi,cell].forEach{$0.cancel()}}
     deinit {[monitor,wifi,cell].forEach{$0.cancel()}}
 }

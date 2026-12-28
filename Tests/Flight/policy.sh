@@ -13,6 +13,9 @@ sed -n '/^enum RouteLaunch {/,/^}$/p' iOS/App/RecoveryTunnel.swift >> "$work/Pha
 swiftc -swift-version 5 -parse-as-library \
     iOS/App/{StartAction,CallControl,StartGate}.swift "$work/Phase.swift" Tests/Flight/Control.swift -o "$work/controls"
 "$work/controls"
+swiftc -swift-version 5 -parse-as-library \
+    iOS/App/AirplaneStep.swift "$work/Phase.swift" Tests/Flight/Steps.swift -o "$work/steps"
+"$work/steps"
 {
     cat Tests/Flight/ControlEntry.swift
     sed -n '/^@MainActor enum ControlHost {/,/^}$/p' iOS/App/FlightLive.swift

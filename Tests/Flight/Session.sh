@@ -36,7 +36,7 @@ trap 'rm -rf "$work"' EXIT
  sed -n '/^    func connect(account:/,/^    }$/p' iOS/App/RouterCall.swift
  echo '}'
 } > "$work/Listener.swift"
-swiftc -swift-version 5 -parse-as-library iOS/App/{ActionSpeed,ActionPace,StartGate,ReturnPlace,LaunchName,Channel,TaskMemory,TaskHistory,ScreenPose,ScreenPatch,ControlRecovery,Brain,SessionNotices,ScreenFrame,TypingLayout,FlightPolicy,FlightOpening,FlightFault,OwnerAsk,ScreenScope,PilotAction}.swift Tests/Flight/Continuity.swift Tests/Flight/PaceChecks.swift "$work/Resume.swift" "$work/Listener.swift" "$work/Return.swift" "$work/Session.swift" -o "$work/check"
+swiftc -swift-version 5 -parse-as-library iOS/App/{ActionSpeed,ActionPace,StartGate,ReturnPlace,LaunchName,Channel,TaskMemory,TaskHistory,ScreenPose,ScreenPatch,ControlRecovery,Brain,SessionNotices,ScreenFrame,TypingLayout,FlightPolicy,FlightOpening,FlightFault,OwnerAsk,ScreenScope,PilotAction,CallMemory}.swift Tests/Flight/Continuity.swift Tests/Flight/PaceChecks.swift "$work/Resume.swift" "$work/Listener.swift" "$work/Return.swift" "$work/Session.swift" -o "$work/check"
 "$work/check"
 swiftc -swift-version 5 -parse-as-library iOS/App/{Brain,SessionNotices}.swift Tests/Flight/Notices.swift -o "$work/notices"
 "$work/notices"
